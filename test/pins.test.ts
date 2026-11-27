@@ -18,7 +18,11 @@ import { makeTempDir, repoRoot } from "./helpers/extension.ts";
 const script = resolve(repoRoot, "scripts", "check-pi-pin.mjs");
 
 const HOST = "@earendil-works/pi-coding-agent";
-const HOST_VERSION = "1.4.0";
+/**
+ * Fixture data: a host Pi these fixtures invent, deliberately a version the repository never pins, so a
+ * fixture cannot pass by agreeing with the real `package.json` by accident.
+ */
+const HOST_VERSION = "9.9.9";
 const TYPEBOX = "1.3.27";
 const JITI = "2.7.0";
 

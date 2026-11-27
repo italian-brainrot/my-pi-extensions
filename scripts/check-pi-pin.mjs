@@ -20,7 +20,8 @@
  *
  * Pi pins all of these to exact versions, so the fix is an exact pin in both directions:
  *
- *   npm install -D typebox@1.3.27 @earendil-works/pi-coding-agent@1.4.0 ...
+ *   npm install -D @earendil-works/pi-coding-agent@1.5.2 @earendil-works/pi-ai@1.5.2 \
+ *     @earendil-works/pi-agent-core@1.5.2 @earendil-works/pi-tui@1.5.2   # typebox and jiti follow the host
  */
 
 import { existsSync, readFileSync } from "node:fs";

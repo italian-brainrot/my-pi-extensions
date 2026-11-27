@@ -7,8 +7,10 @@ here, and anything they already say does not belong in this file either.
 
 ## Pi runtime, beyond its own docs
 
-Pi 1.4.0 behaviour that its own docs do not state — read out of the installed sources or watched in a
-real session, not assumed.
+Pi behaviour that its own docs do not state — read out of the installed sources or watched in a real
+session, not assumed. Written against 1.4.0 and current against the pinned host (1.5.2, since the whole
+suite went green on it); where no test reaches a claim below, read the pinned source again before relying on
+it.
 
 - The loader caches extension modules by cwd (`loadExtensionsCached`). `clearExtensionCache()` — run by
   `resourceLoader.reload()`, which is what `/reload` does, or by a cwd change — is the only thing that
