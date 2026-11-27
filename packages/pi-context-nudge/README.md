@@ -83,6 +83,12 @@ on a private one. One consequence worth knowing: where the reserve is large rela
 out of room before the threshold is reached and compaction always gets there first, so this extension
 stays quiet. `compaction.reserveTokens` in your settings is the other half of the pairing.
 
+The room between the two is what the agent has to write its handoff in: a fraction of the window, roughly
+`1 − reserveTokens/contextWindow − threshold`. On a 200k window with Pi's default 16 384-token reserve and
+the default threshold that is about a sixth of the window, or some 33k tokens — comfortably enough for one
+takeover prompt. A small window with a big reserve is the case where it is not, and that is the pairing to
+check if the sentence never seems to arrive.
+
 ## Configuration
 
 Read when the extension module loads, so a change needs a restart rather than `/reload`.
