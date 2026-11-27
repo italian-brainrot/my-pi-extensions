@@ -325,6 +325,9 @@ export function makeToolContext(options: { cwd: string; agentDir: string; [key: 
     getSessionFile: () => sessionFile,
     getSessionDir: () => join(options.agentDir, "sessions"),
     getEntries: () => [],
+    // An empty branch is what a session with no history has, so a test that cares about what is on the
+    // branch passes its own `getBranch` — and one that does not is not accidentally told a history exists.
+    getBranch: () => [],
     getLeafId: () => null,
   };
 
@@ -347,6 +350,9 @@ export function makeToolContext(options: { cwd: string; agentDir: string; [key: 
     signal: AbortSignal.abort(),
     abort: () => {},
     hasPendingMessages: () => false,
+    // "Pi cannot tell yet", which is what it answers for a session with nothing measured. A test that
+    // wants a number passes `getContextUsage: () => ({ tokens, contextWindow, percent })`.
+    getContextUsage: () => undefined,
     waitForIdle: async () => {},
     getSystemPrompt: () => "",
     getSystemPromptOptions: () => ({}),

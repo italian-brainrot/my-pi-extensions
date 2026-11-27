@@ -1,0 +1,27 @@
+{
+  "name": "pi-context-nudge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tell the agent when the context crosses a threshold, so it hands off before it is compacted",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi",
+    "context",
+    "takeover"
+  ],
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

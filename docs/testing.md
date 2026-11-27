@@ -193,6 +193,16 @@ per-component costs, and that context size is the largest single response rather
   for any provider and id, which is enough to look a recorded model up but nothing else. If an
   extension reaches for something missing, the harness throws with instructions: either add a stub to
   the harness or cover that part in a real `pi` session with `npm run dev`.
+- **The context's `signal` starts aborted.** `makeToolContext` builds `signal: AbortSignal.abort()`, because
+  most of what the suite exercises is a tool call obeying an Escape that already happened. An extension that
+  skips work on a run being interrupted therefore does nothing in every test of it, and passes. Pass
+  `signal: new AbortController().signal` where the turn is meant to be alive, and keep one test for the
+  aborted case (`packages/pi-context-nudge/test/nudge.test.ts`).
+- **Session reads have defaults, so name the ones that matter.** The harness answers `getBranch: () => []`
+  and `getContextUsage: () => undefined` — an empty branch and a context Pi has not measured. Those are
+  deliberately the empty answers, not plausible ones: an extension that decides on a percentage reads
+  `undefined` and says nothing, so a test that forgets to supply it fails its positive assertion instead of
+  quietly agreeing that nothing should happen.
 - **Kill timers are cancelled, but a kill still takes a moment.** `pi-bg-tasks` cancels the timer of
   every wait that returns early and unrefs the SIGTERM→SIGKILL escalation timer, so a finished tool
   call never holds the process open. A worker can still sit until a killed command actually exits. A

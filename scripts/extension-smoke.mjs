@@ -2,9 +2,12 @@
 /**
  * Drive a real pi against an extension in this repo and print what happened:
  *
- *   npm run smoke                 # pi-takeover, the only scenario with a script here so far
- *   npm run smoke -- pi-takeover
- *   PI_TAKEOVER_DEBUG=1 npm run smoke -- pi-takeover
+ *   npm run smoke                 # pi-takeover, the default scenario
+ *   npm run smoke -- pi-context-nudge
+ *   PI_CONTEXT_NUDGE_DEBUG=1 npm run smoke -- pi-context-nudge
+ *
+ * A scenario in `SCENARIOS` names its prompt, its model rules, the environment it wants, the settings it
+ * writes into the throwaway agent dir, and any state files worth printing afterwards.
  *
  * The model is `test/fixtures/fake-model.ts` in the package under test: a provider registered by an
  * extension, answering from rules matched against the transcript it is shown. No network, no API key,
@@ -21,7 +24,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -52,6 +55,38 @@ const SCENARIOS = {
       { id: "model", type: "set_model", provider: "fake", modelId: "other" },
       { id: "thinking", type: "set_thinking_level", level: "medium" },
     ],
+    dumps: [
+      { label: "takeover chain", path: (agentDir) => join(agentDir, "takeover", "chain.json") },
+      { label: "queued handoff", path: (agentDir) => join(agentDir, "takeover", "pending.json") },
+    ],
+    sessions: true,
+  },
+
+  "pi-context-nudge": {
+    prompt: "Do one unit of work, then tell me it is done.",
+    // The scripted model answers the nudge with another tool call, so the run keeps going for two turns
+    // past the threshold and the printout shows whether the sentence was sent once or three times.
+    rules: [
+      { when: { transcriptIncludes: "SECOND" }, respond: { text: "Work is done." } },
+      {
+        when: { lastUserIncludes: "[this is an automatic notification" },
+        respond: { toolCall: { name: "bash", arguments: { command: "echo SECOND" } } },
+      },
+      { respond: { toolCall: { name: "bash", arguments: { command: "echo FIRST" } } } },
+    ],
+    env: {
+      // The one knob of the package this script re-reads from the shell, and `PI_CONTEXT_NUDGE_DEBUG` is
+      // what makes the run say why it spoke, or why it did not.
+      PI_CONTEXT_NUDGE_AT: process.env.PI_CONTEXT_NUDGE_AT ?? "75",
+      PI_CONTEXT_NUDGE_DEBUG: process.env.PI_CONTEXT_NUDGE_DEBUG ?? "1",
+      // A 10 000-token window with 8 000 reported per response: 80% from the first answer, so the run
+      // crosses the threshold without the scenario having to pad a transcript.
+      PI_FAKE_CONTEXT_WINDOW: "10000",
+      PI_FAKE_USAGE_TOKENS: "8000",
+    },
+    // That window is smaller than Pi's own compaction reserve, so compaction would clean the context up
+    // before the threshold is ever reached.
+    settings: { compaction: { enabled: false } },
     sessions: true,
   },
 };
@@ -95,6 +130,10 @@ for (const signal of ["SIGINT", "SIGTERM"]) {
 
 const bundledPi = join(repoRoot, "node_modules", ".bin", "pi");
 const pi = process.env.PI_BIN ?? (existsSync(bundledPi) ? bundledPi : "pi");
+
+if (scenario.settings) {
+  writeFileSync(join(agentDir, "settings.json"), `${JSON.stringify(scenario.settings, null, 2)}\n`);
+}
 
 const scrubbed = withoutScrubbedEnv(process.env);
 const childEnv = {
@@ -231,8 +270,7 @@ setTimeout(async () => {
 setTimeout(
   async () => {
     dump("what each model call was shown", logPath);
-    dump("takeover chain", join(agentDir, "takeover", "chain.json"));
-    dump("queued handoff", join(agentDir, "takeover", "pending.json"));
+    for (const extra of scenario.dumps ?? []) dump(extra.label, extra.path(agentDir));
     if (scenario.sessions) describeSessions();
 
     child.stdin.end();

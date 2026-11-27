@@ -112,6 +112,27 @@ real session, not assumed.
   `quit | resume | fork` must exclude `"new"` or it destroys its own takeover mid-apply. Anything keyed to
   "a run began" keys on those events, not on the process.
 
+- `turn_end` is dispatched after that turn's assistant message and every tool result are persisted, so it is
+  the first point in a run where a context reading includes them and the first where a context-only message
+  can be inserted without landing between a tool call and its result. A message a `turn_end` handler queues
+  with `deliverAs: "steer"` is drained by the loop's poll immediately after the boundary — before the next
+  request, and even when the response had no tool calls, where the queued message is what produces one more
+  turn. Pi's own between-turns compaction check runs later, inside `prepareNextTurn`, so a `turn_end` handler
+  reads pre-compaction numbers and its queue survives the compaction (Pi polls again before `turn_start`).
+  Queues are not drained on the `aborted`/`error` path: the loop emits `turn_end` and leaves.
+- `ctx.getContextUsage()` reads the same projection estimate auto-compaction triggers on, whose tokens are
+  the last non-aborted assistant usage (`totalTokens || input + output + cacheRead + cacheWrite`) plus a
+  char/4 estimate of everything after it. `percent` is `null` between a compaction and the next assistant
+  response, and any `context_edit` or `compaction` entry newer than that usage throws the usage away and
+  re-estimates the whole projection. So the percentage and Pi's compaction trigger share one scale, and a
+  threshold above `1 - reserveTokens/contextWindow` can never fire.
+- `pi.sendUserMessage` returns nothing: the extension-API wrapper calls the session's async version and
+  attaches its own `.catch`, reporting a failure as an extension error, so the caller cannot learn that a
+  message was refused. Only a replacement context's `ctx.sendUserMessage` hands back a promise. Sending while
+  the agent streams requires `deliverAs` (steer or followUp) or `prompt()` throws, and Pi's queue for a
+  steering message is dropped by an interactive abort — an extension that counts on delivery counts on the
+  message reaching the transcript, not on the send call returning.
+
 ## MEMORY.md itself
 
 pi-memory renders this file once per session and re-renders only at a session boundary, so an edit here
