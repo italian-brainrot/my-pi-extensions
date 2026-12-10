@@ -110,7 +110,7 @@ describe("the notice", () => {
   it("is the one this extension exists to send", () => {
     expect(NOTICE_MESSAGE).toBe(
       "[this is an automatic notification from Pi] your context was compacted: turns before the summary are no longer visible to you. " +
-        "Re-read from the files whatever your next steps depend on, and if you have substantial work left to do, use takeover tool soon.",
+        "Re-read from the files whatever your next steps depend on.",
     );
   });
 

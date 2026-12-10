@@ -10,12 +10,12 @@ turns deep in a summary, planning against details nothing visible still supports
 spends one sentence removing that doubt:
 
 > [this is an automatic notification from Pi] your context was compacted: turns before the summary
-> are no longer visible to you. Re-read from the files whatever your next steps depend on, and if
-> you have substantial work left to do, use takeover tool soon.
+> are no longer visible to you. Re-read from the files whatever your next steps depend on.
 
-The sentence pairs with [`pi-context-nudge`](../pi-context-nudge) and [`pi-takeover`](../pi-takeover):
-the nudge asks for a handoff before the compaction, and this is what the agent hears when one
-happened anyway.
+The sentence pairs with [`pi-context-nudge`](../pi-context-nudge): the nudge asks for a handoff —
+that is where `takeover` belongs — before Pi compacts, and this is what the agent hears when one
+happened anyway. By then a handoff is not the ask; the context is already a summary, and the job is
+to re-ground against the files.
 
 ## Install
 
@@ -46,8 +46,8 @@ compaction.
   request that would not fit — fires while a run is live. The sentence goes into that run as a user
   message queued with `deliverAs: "steer"`: Pi drains it before the next model request, and where
   the run was about to settle after the compaction, the queued message is what keeps it one turn
-  longer. That is the point — a model that learns it was compacted mid-task can re-read what its
-  next steps depend on, or hand the work to `takeover` while it still knows what it was doing.
+  longer. That is the point — a model that learns it was compacted mid-task can re-ground against
+  the files while the summary is still all it has.
 - **A manual `/compact`** cannot be told at the moment it happens — Pi refuses prompts while a
   compaction is in progress, and there is no live run to steer into — so the notice waits for the
   next run's start, where a queued message still lands before that run's first request.

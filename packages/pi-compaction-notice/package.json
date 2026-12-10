@@ -10,8 +10,7 @@
     "pi-extension",
     "pi",
     "context",
-    "compaction",
-    "takeover"
+    "compaction"
   ],
   "files": [
     "src",

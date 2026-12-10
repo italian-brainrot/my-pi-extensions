@@ -13,9 +13,10 @@
  * request. The sentence goes into that run as a user message queued with `deliverAs: "steer"`, the
  * same way `pi-context-nudge` sends its one; Pi drains the queue before the next model request, and
  * where the run was about to settle after the compaction, the queued message is what keeps it one
- * turn longer. That is the point — a model that learns it was compacted mid-task can re-read what
- * its next steps depend on, or hand the work to `pi-takeover` while it still knows what it was
- * doing. A manual `/compact` is different: Pi refuses prompts while a compaction is in progress,
+ * turn longer. That is the point — a model that learns it was compacted mid-task can re-ground
+ * against the files while the summary is still all it has. Taking over is not the ask here: that
+ * ship has sailed, and it is `pi-context-nudge` that asks for a handoff early enough to matter.
+ * A manual `/compact` is different: Pi refuses prompts while a compaction is in progress,
  * and it has just ended the run, so there is nothing to steer into. That notice waits for the next
  * run's `before_agent_start`, where a queued message still lands before that run's first request.
  *
@@ -46,7 +47,7 @@ const DEBUG = /^(1|true|yes|on)$/i.test(process.env.PI_COMPACTION_NOTICE_DEBUG ?
  * compaction was announced matches user messages against it exactly, and one text means one rule.
  */
 export const NOTICE_MESSAGE =
-  "[this is an automatic notification from Pi] your context was compacted: turns before the summary are no longer visible to you. Re-read from the files whatever your next steps depend on, and if you have substantial work left to do, use takeover tool soon.";
+  "[this is an automatic notification from Pi] your context was compacted: turns before the summary are no longer visible to you. Re-read from the files whatever your next steps depend on.";
 
 function debugLog(message: string): void {
   if (DEBUG) process.stderr.write(`pi-compaction-notice: ${message}\n`);

@@ -131,7 +131,7 @@ reaches a claim below, read the pinned source again before relying on it.
   a prompt while compaction is in progress"), and leaves no run to queue into — an extension that wants the
   model told must defer to the next run's `before_agent_start`, where a queue still lands before that run's
   first request. That is pi-compaction-notice's split.
-- After a compaction, every later request is shown the summary replayed as a *user* message ("The
+- After a compaction, every later request is shown the summary replayed as a _user_ message ("The
   conversation history before this point was compacted into the following summary: …"); that replay exists
   only in the projection. The session file keeps the `compaction` entry, not the replayed message, so a test
   asserting "the human prompted only once" reads the transcript, not what the model was shown.
