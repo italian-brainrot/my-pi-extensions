@@ -1,0 +1,28 @@
+{
+  "name": "pi-compaction-notice",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Tell the model Pi just compacted its context, so it re-checks its state instead of trusting turns it can no longer see",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi",
+    "context",
+    "compaction",
+    "takeover"
+  ],
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

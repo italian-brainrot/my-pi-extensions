@@ -89,6 +89,36 @@ const SCENARIOS = {
     settings: { compaction: { enabled: false } },
     sessions: true,
   },
+
+  "pi-compaction-notice": {
+    prompt: "Do one unit of work, then stop.",
+    // The scripted model answers the notice with a plain text turn, so the run settles soon after
+    // being told; the summarization rules play the part of Pi's compaction calls, which go to the
+    // same fake provider. The printout shows the notice arriving between a compaction and the answer.
+    rules: [
+      { when: { lastUserIncludes: "[this is an automatic notification" }, respond: { text: "Noted. The unit of work is done." } },
+      { when: { lastUserIncludes: "checkpoint" }, respond: { text: "SUMMARY: one unit of work was done." } },
+      { when: { lastUserIncludes: "summary" }, respond: { text: "SUMMARY UPDATED: still just one unit of work." } },
+      {
+        respond: {
+          text: "Background note for the work, deliberately unremarkable. ".repeat(48),
+          toolCall: { name: "bash", arguments: { command: "echo FIRST" } },
+        },
+      },
+    ],
+    env: {
+      // The knob of this package, re-read from the shell like pi-context-nudge's: the debug line is
+      // what says which path told the agent, or why nothing needed saying.
+      PI_COMPACTION_NOTICE_DEBUG: process.env.PI_COMPACTION_NOTICE_DEBUG ?? "1",
+      // A 10 000-token window, 8 500 reported per response, a 2 000 reserve: every turn is past
+      // Pi's threshold. The keep-recent cut is small enough that the first turn's filler is worth
+      // summarizing, and larger than a notice plus its answer, so the cascade converges.
+      PI_FAKE_CONTEXT_WINDOW: "10000",
+      PI_FAKE_USAGE_TOKENS: "8500",
+    },
+    settings: { compaction: { enabled: true, reserveTokens: 2000, keepRecentTokens: 300 } },
+    sessions: true,
+  },
 };
 
 const scenario = SCENARIOS[packageArg];

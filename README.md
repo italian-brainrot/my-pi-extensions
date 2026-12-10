@@ -8,12 +8,14 @@ test harness, shared tooling, and a single install for the whole set.
 
 ## Extensions
 
-| Package                                           | What it does                                                                                                                                       | Adds                                                                                     |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| [`pi-bg-tasks`](./packages/pi-bg-tasks)           | Long shell commands move to the background instead of timing out, stay reachable across reloads, and belong to the session that started them.      | `bash` (replaces the built-in tool, adds `timeout` and `blocking`), `bg_wait`, `bg_stop` |
-| [`pi-context-nudge`](./packages/pi-context-nudge) | Tells the model, once per climb up the context window, that it is three quarters full and should hand the work on before Pi compacts it away.      | none — it sends one message by itself, plus `/context-nudge`                             | beside the user's `AGENTS.md`, in a prompt section of its own, reads it once per session, and defines what that file is: the assistant's description of the system, not its log of sessions. | none — it changes the prompt, not the tool list |
-| [`pi-subagent`](./packages/pi-subagent)           | Delegate a prompt to a nested Pi on the same model, so the work happens outside the main context.                                                  | `subagent`                                                                               |
-| [`pi-takeover`](./packages/pi-takeover)           | Ends the running agent and starts a fresh one on a handoff prompt, so an implement/review loop can run unattended with one live session at a time. | `takeover`, `/takeover`, `/takeover-cancel`                                              |
+| Package                                                   | What it does                                                                                                                                                          | Adds                                                                                     |
+| --------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| [`pi-bg-tasks`](./packages/pi-bg-tasks)                   | Long shell commands move to the background instead of timing out, stay reachable across reloads, and belong to the session that started them.                         | `bash` (replaces the built-in tool, adds `timeout` and `blocking`), `bg_wait`, `bg_stop` |
+| [`pi-compaction-notice`](./packages/pi-compaction-notice) | Tells the model, after every context compaction, that the turns before the summary are gone, so it re-checks its state instead of trusting what it can no longer see. | none — it sends one message by itself, plus `/compaction-notice`                         |
+| [`pi-context-nudge`](./packages/pi-context-nudge)         | Tells the model, once per climb up the context window, that it is three quarters full and should hand the work on before Pi compacts it away.                         | none — it sends one message by itself, plus `/context-nudge`                             |
+| [`pi-memory`](./packages/pi-memory)                       | Injects `MEMORY.md` beside the user's `AGENTS.md`, in a prompt section of its own: the assistant's description of the system, read once per session.                  | none — it changes the prompt, not the tool list                                          |
+| [`pi-subagent`](./packages/pi-subagent)                   | Delegate a prompt to a nested Pi on the same model, so the work happens outside the main context.                                                                     | `subagent`                                                                               |
+| [`pi-takeover`](./packages/pi-takeover)                   | Ends the running agent and starts a fresh one on a handoff prompt, so an implement/review loop can run unattended with one live session at a time.                    | `takeover`, `/takeover`, `/takeover-cancel`                                              |
 
 Read each package's README for parameters, environment variables, and behaviour details.
 
@@ -113,6 +115,7 @@ packages/
     src/index.ts          the extension
     test/*.test.ts        behaviour tests
     README.md             user-facing documentation
+  pi-compaction-notice/
   pi-context-nudge/
     src/index.ts          the extension
     test/session.test.ts  a real pi, driven by a scripted model (test/fixtures/fake-model.ts)

@@ -8,9 +8,9 @@ here, and anything they already say does not belong in this file either.
 ## Pi runtime, beyond its own docs
 
 Pi behaviour that its own docs do not state — read out of the installed sources or watched in a real
-session, not assumed. Written against 1.4.0 and current against the pinned host (1.5.2, since the whole
-suite went green on it); where no test reaches a claim below, read the pinned source again before relying on
-it.
+session, not assumed. Written against 1.4.0 and current against the pinned host (1.8.0, since the whole
+suite went green on it, and the compaction paths below were re-read from 1.8.0 sources); where no test
+reaches a claim below, read the pinned source again before relying on it.
 
 - The loader caches extension modules by cwd (`loadExtensionsCached`). `clearExtensionCache()` — run by
   `resourceLoader.reload()`, which is what `/reload` does, or by a cwd change — is the only thing that
@@ -122,6 +122,19 @@ it.
   turn. Pi's own between-turns compaction check runs later, inside `prepareNextTurn`, so a `turn_end` handler
   reads pre-compaction numbers and its queue survives the compaction (Pi polls again before `turn_start`).
   Queues are not drained on the `aborted`/`error` path: the loop emits `turn_end` and leaves.
+- Auto-compaction emits `session_compact` while the run is still live — the threshold check runs between
+  turns and again in `prepareRun` before `before_agent_start` — and `_isAgentRunActive` is true there, so a
+  `deliverAs: "steer"` send is queued into that run. Between turns it would otherwise end the run:
+  `_runAutoCompaction` returns `hasQueuedMessages()`, so a message a `session_compact` handler queues is
+  itself what continues the run, and the loop drains it before the next request. A manual `/compact` is the
+  opposite: it aborts the run first, emits the event while `prompt()` still refuses anything ("Cannot submit
+  a prompt while compaction is in progress"), and leaves no run to queue into — an extension that wants the
+  model told must defer to the next run's `before_agent_start`, where a queue still lands before that run's
+  first request. That is pi-compaction-notice's split.
+- After a compaction, every later request is shown the summary replayed as a *user* message ("The
+  conversation history before this point was compacted into the following summary: …"); that replay exists
+  only in the projection. The session file keeps the `compaction` entry, not the replayed message, so a test
+  asserting "the human prompted only once" reads the transcript, not what the model was shown.
 - `ctx.getContextUsage()` reads the same projection estimate auto-compaction triggers on, whose tokens are
   the last non-aborted assistant usage (`totalTokens || input + output + cacheRead + cacheWrite`) plus a
   char/4 estimate of everything after it. `percent` is `null` between a compaction and the next assistant
