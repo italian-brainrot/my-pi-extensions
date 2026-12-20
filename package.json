@@ -15,7 +15,8 @@
       "./packages/pi-context-nudge/src/index.ts",
       "./packages/pi-memory/src/index.ts",
       "./packages/pi-subagent/src/index.ts",
-      "./packages/pi-takeover/src/index.ts"
+      "./packages/pi-takeover/src/index.ts",
+      "./packages/pi-tts/src/index.ts"
     ]
   },
   "scripts": {

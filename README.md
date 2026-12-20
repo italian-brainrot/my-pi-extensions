@@ -16,6 +16,7 @@ test harness, shared tooling, and a single install for the whole set.
 | [`pi-memory`](./packages/pi-memory)                       | Injects `MEMORY.md` beside the user's `AGENTS.md`, in a prompt section of its own: the assistant's description of the system, read once per session.                  | none — it changes the prompt, not the tool list                                          |
 | [`pi-subagent`](./packages/pi-subagent)                   | Delegate a prompt to a nested Pi on the same model, so the work happens outside the main context.                                                                     | `subagent`                                                                               |
 | [`pi-takeover`](./packages/pi-takeover)                   | Ends the running agent and starts a fresh one on a handoff prompt, so an implement/review loop can run unattended with one live session at a time.                    | `takeover`, `/takeover`, `/takeover-cancel`                                              |
+| [`pi-tts`](./packages/pi-tts)                             | Speaks intermediate and final assistant messages through the operating system's text-to-speech, with independent controls for each.                                   | none — it listens to assistant message events                                            |
 
 Read each package's README for parameters, environment variables, and behaviour details.
 

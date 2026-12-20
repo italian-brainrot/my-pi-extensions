@@ -1,0 +1,26 @@
+{
+  "name": "pi-tts",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Read intermediate and final assistant messages aloud using the operating system's text-to-speech.",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi",
+    "tts"
+  ],
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}
