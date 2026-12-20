@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type LoadedExtension, loadExtension, makeTempDir, packageDir, type TempDir } from "../../../test/helpers/extension.ts";
 import { isAlive, waitFor } from "../../../test/helpers/wait.ts";
 
@@ -153,6 +153,31 @@ describe.skipIf(process.platform === "win32")("pi-tts", () => {
     await waitFor(() => !isAlive(pid), "the active TTS process to stop");
     await pause();
     expect(starts().map((record) => record.text)).toEqual(["first"]);
+  });
+
+  it("reports a missing TTS executable through the TUI instead of stderr", async () => {
+    const notifications: string[] = [];
+    const stderr: string[] = [];
+    const writeSpy = vi.spyOn(process.stderr, "write").mockImplementation((chunk: unknown) => {
+      stderr.push(String(chunk));
+      return true;
+    });
+
+    try {
+      const missing = join(temp.path, "missing-tts");
+      const loaded = await load({ PI_TTS_COMMAND: missing });
+      const context = loaded.makeContext({
+        mode: "tui",
+        ui: { notify: (message: string) => notifications.push(message) },
+      });
+      await loaded.emit(assistant("stop", [{ type: "text", text: "hello" }]), context);
+
+      await waitFor(() => notifications.length > 0, "the missing-command notification", 5000);
+      expect(notifications.join(" ")).toContain(missing);
+      expect(stderr.join("")).not.toContain("pi-tts:");
+    } finally {
+      writeSpy.mockRestore();
+    }
   });
 
   it("passes model text as one argument without invoking a shell", async () => {

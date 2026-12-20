@@ -50,8 +50,14 @@ pi -e ./packages/pi-tts/src/index.ts
 | Linux and other Unix | `espeak-ng`, then `espeak`, then `spd-say`                     |
 
 Linux does not have one universal built-in TTS command. Install one of the listed commands, or set
-`PI_TTS_COMMAND` to your own executable. The override is an executable path, not a shell command: Pi
-passes the message as one argument without invoking a shell. Use a small wrapper script if your TTS
+`PI_TTS_COMMAND` to your own executable. For example, on Debian/Ubuntu (including an Ubuntu distrobox):
+
+```bash
+sudo apt install espeak-ng
+```
+
+On Fedora, use `sudo dnf install espeak-ng`. The override is an executable path, not a shell command:
+Pi passes the message as one argument without invoking a shell. Use a small wrapper script if your TTS
 program needs additional flags.
 
 ## Configuration
@@ -67,8 +73,9 @@ The two message switches accept `1`/`0`, `true`/`false`, `yes`/`no`, and `on`/`o
 An invalid value is ignored with a warning and the default is used. Configuration is read when the
 extension is loaded; reload Pi after changing it.
 
-Active and queued speech is stopped on session shutdown. TTS stdout and stderr are not shared with Pi's
-RPC output channel.
+Missing-command and process warnings are sent through Pi's UI in TUI mode, where they remain readable
+in the chat; other modes use stderr. Active and queued speech is stopped on session shutdown. TTS stdout
+and stderr are not shared with Pi's RPC output channel.
 
 ## Development
 

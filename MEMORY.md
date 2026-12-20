@@ -69,6 +69,10 @@ reaches a claim below, read the pinned source again before relying on it.
   are `createDialogPromise(opts, default, …)` — they emit `extension_ui_request` and resolve only when the client
   answers, unless the extension passes `opts.timeout` or `opts.signal`. A dialog awaited by an extension in an
   unattended rpc run therefore never returns. `ctx.hasUI === true` does not mean anyone is there to answer.
+- In the TUI, an extension writing diagnostics directly to stderr can make text flash in the editor. Use the
+  captured `ctx.ui.notify(message, "warning" | "error")` for user-facing diagnostics: it appends a persistent
+  chat warning/error. Capture `ctx.mode` and `ctx.ui` before async work, not the context itself, because session
+  replacement invalidates the context.
 - `ExtensionUIDialogOptions` (`signal`, `timeout`) is honoured in both real UIs, and both resolve to the dialog's
   default rather than throwing: rpc's `createDialogPromise` short-circuits on `opts.signal?.aborted` and clears its
   timeout in `cleanup`, and the TUI's `showExtensionConfirm` is `showExtensionSelector(title, ["Yes","No"], opts)` —

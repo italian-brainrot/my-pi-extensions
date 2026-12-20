@@ -114,6 +114,7 @@ export default function (pi: ExtensionAPI): void {
   let generation = 0;
   let pending: QueuedMessage[] = [];
   let active: { child: ChildProcess; generation: number } | undefined;
+  let report: ((message: string, level: "info" | "warning" | "error") => void) | undefined;
   const warned = new Set<string>();
 
   function debug(message: string): void {
@@ -124,7 +125,12 @@ export default function (pi: ExtensionAPI): void {
   function warn(key: string, message: string): void {
     if (warned.has(key)) return;
     warned.add(key);
-    process.stderr.write(`pi-tts: ${message}\n`);
+    report?.(message, "warning");
+  }
+
+  function warnMissingCommand(): void {
+    const names = commands.map((command) => command.executable).join(", ");
+    warn(`missing:${names}`, `no TTS command found (tried ${names}). Install one or set PI_TTS_COMMAND to an executable.`);
   }
 
   function pump(): void {
@@ -149,7 +155,8 @@ export default function (pi: ExtensionAPI): void {
       } catch (error) {
         const missing = errorCode(error) === "ENOENT" || errorCode(error) === "EACCES";
         if (!missing || message.commandIndex + 1 >= commands.length) {
-          warn(command.executable, `could not start ${command.executable}: ${errorMessage(error)}`);
+          if (missing && commands.length > 1) warnMissingCommand();
+          else warn(command.executable, `could not start ${command.executable}: ${errorMessage(error)}`);
         } else {
           debug(`trying the next TTS command after ${command.executable}: ${errorMessage(error)}`);
         }
@@ -172,7 +179,8 @@ export default function (pi: ExtensionAPI): void {
         if (error && missing && message.commandIndex + 1 < commands.length) {
           message.commandIndex++;
         } else {
-          if (error) warn(command.executable, `TTS ${command.executable} failed: ${errorMessage(error)}`);
+          if (error && missing && commands.length > 1) warnMissingCommand();
+          else if (error) warn(command.executable, `TTS ${command.executable} failed: ${errorMessage(error)}`);
           else if (exitCode !== 0) warn(command.executable, `TTS ${command.executable} exited with code ${exitCode}.`);
           pending.shift();
         }
@@ -190,7 +198,23 @@ export default function (pi: ExtensionAPI): void {
     }
   }
 
-  pi.on("message_end", (event) => {
+  pi.on("message_end", (event, ctx) => {
+    // Capture the UI values, not the context: async child events can outlive a session replacement.
+    // A direct stderr write is especially disruptive in the TUI, where it can flash in the editor.
+    const mode = ctx.mode;
+    const ui = ctx.ui;
+    report = (message, level) => {
+      if (mode === "tui") {
+        try {
+          ui?.notify(message, level);
+        } catch {
+          // A replaced or closing UI must not turn a TTS diagnostic into an extension error.
+        }
+      } else {
+        process.stderr.write(`pi-tts: ${message}\n`);
+      }
+    };
+
     const message = event.message;
     if (message.role !== "assistant") return;
 
@@ -208,6 +232,7 @@ export default function (pi: ExtensionAPI): void {
   pi.on("session_shutdown", () => {
     generation++;
     pending = [];
+    report = undefined;
     const current = active;
     active = undefined;
     if (current) {
