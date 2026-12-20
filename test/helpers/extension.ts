@@ -85,6 +85,8 @@ export interface LoadOptions {
   entry?: string;
   /** Extra environment for the extension factory and later calls. Set before import. */
   env?: Record<string, string | undefined>;
+  /** Effective Pi settings returned by `pi.getSettings()`. */
+  settings?: Record<string, unknown>;
   /** Working directory the extension runs in. Defaults to a temp dir. */
   cwd?: string;
   /** Reuse an existing agent dir, which models a reload: same on-disk configuration, new runtime. */
@@ -234,6 +236,8 @@ export async function loadExtension(options: LoadOptions): Promise<LoadedExtensi
           };
         case "getThinkingLevel":
           return () => undefined;
+        case "getSettings":
+          return () => options.settings ?? {};
         default:
           throw new Error(
             `The extension used pi.${member}, which the test harness does not implement. ` +

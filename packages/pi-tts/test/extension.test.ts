@@ -6,6 +6,8 @@ import { type LoadedExtension, loadExtension, makeTempDir, packageDir, type Temp
 import { isAlive, waitFor } from "../../../test/helpers/wait.ts";
 
 const fakeTts = fileURLToPath(new URL("./fixtures/fake-tts.mjs", import.meta.url));
+const fakePiper = fileURLToPath(new URL("./fixtures/fake-piper.mjs", import.meta.url));
+const fakePlayer = fileURLToPath(new URL("./fixtures/fake-player.mjs", import.meta.url));
 
 let ext: LoadedExtension | undefined;
 let temp: TempDir;
@@ -25,10 +27,11 @@ afterEach(async () => {
   temp?.dispose();
 });
 
-async function load(env: Record<string, string | undefined> = {}): Promise<LoadedExtension> {
+async function load(env: Record<string, string | undefined> = {}, settings: Record<string, unknown> = {}): Promise<LoadedExtension> {
   ext = await loadExtension({
     packageDir: packageDir("pi-tts"),
     env: { PI_TTS_COMMAND: fakeTts, FAKE_TTS_LOG: log, ...env },
+    settings,
   });
   return ext;
 }
@@ -47,6 +50,14 @@ function records(): Array<{ event: string; text: string; count: number; pid: num
 
 function starts() {
   return records().filter((record) => record.event === "start");
+}
+
+function jsonLines<T>(path: string): T[] {
+  if (!existsSync(path)) return [];
+  return readFileSync(path, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line) as T);
 }
 
 async function waitForStarts(count: number): Promise<void> {
@@ -188,5 +199,64 @@ describe.skipIf(process.platform === "win32")("pi-tts", () => {
     await waitForStarts(1);
     expect(starts()[0]?.text).toBe(text);
     expect(existsSync(join(temp.path, "should-not-exist"))).toBe(false);
+  });
+
+  it("renders Piper WAV and applies volume and tempo filters", async () => {
+    const piperLog = join(temp.path, "piper.jsonl");
+    const playerLog = join(temp.path, "player.jsonl");
+    const loaded = await load({
+      PI_TTS_COMMAND: fakePiper,
+      PI_TTS_PIPER_MODEL: "/voices/test.onnx",
+      PI_TTS_PLAYER: fakePlayer,
+      PI_TTS_VOLUME: "0.5",
+      PI_TTS_TEMPO: "1.5",
+      FAKE_PIPER_LOG: piperLog,
+      FAKE_PLAYER_LOG: playerLog,
+    });
+
+    await loaded.emit(assistant("stop", [{ type: "text", text: "Hello from Piper." }]));
+    await waitFor(
+      () => jsonLines<{ event: string }>(playerLog).some((record) => record.event === "end"),
+      "the fake audio player to finish",
+      5000,
+    );
+
+    const piper = jsonLines<{ event: string; text: string; args: string[] }>(piperLog);
+    const player = jsonLines<{ event: string; args: string[]; input: string; contents: string }>(playerLog);
+    expect(piper.find((record) => record.event === "start")?.text).toBe("Hello from Piper.");
+    expect(piper[0]?.args[piper[0].args.indexOf("--model") + 1]).toBe("/voices/test.onnx");
+    const played = player.find((record) => record.event === "start");
+    expect(played?.contents).toBe("fake wav data");
+    expect(played?.args[played.args.indexOf("-af") + 1]).toBe("volume=0.5,atempo=1.5");
+    await waitFor(() => !existsSync(played?.input ?? ""), "the temporary WAV to be removed", 5000);
+  });
+
+  it("reads Piper and playback settings from Pi settings", async () => {
+    const piperLog = join(temp.path, "piper-settings.jsonl");
+    const playerLog = join(temp.path, "player-settings.jsonl");
+    const loaded = await load(
+      { FAKE_PIPER_LOG: piperLog, FAKE_PLAYER_LOG: playerLog },
+      {
+        tts: {
+          command: fakePiper,
+          piperModel: "/settings/voice.onnx",
+          player: fakePlayer,
+          volume: 0.25,
+          tempo: 2,
+        },
+      },
+    );
+
+    await loaded.emit(assistant("stop", [{ type: "text", text: "Settings speech." }]));
+    await waitFor(
+      () => jsonLines<{ event: string }>(playerLog).some((record) => record.event === "end"),
+      "the settings-driven player to finish",
+      5000,
+    );
+
+    const piper = jsonLines<{ args: string[] }>(piperLog);
+    const player = jsonLines<{ args: string[] }>(playerLog);
+    expect(piper[0]?.args[piper[0].args.indexOf("--model") + 1]).toBe("/settings/voice.onnx");
+    expect(player[0]?.args[player[0].args.indexOf("-af") + 1]).toBe("volume=0.25,atempo=2");
   });
 });

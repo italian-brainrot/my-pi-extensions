@@ -64,8 +64,10 @@ afterAll(() => ext?.dispose());
   from, so the queue is tested through the tool and the replacement through the command.
 - `dispose()` restores the environment and removes the temp directories.
 
-Options: `{ packageDir, entry, cwd, agentDir, env }`. Reusing `agentDir` across two loads models a
-reload: the same on-disk configuration with a fresh runtime.
+Options: `{ packageDir, entry, cwd, agentDir, env, settings }`. `settings` supplies the effective
+object returned by `pi.getSettings()` for extensions that read it after runtime binding (currently
+`pi-tts`). Reusing `agentDir` across two loads models a reload: the same on-disk configuration with a
+fresh runtime.
 
 Two small helpers come with it: `test/helpers/wait.ts` (`waitFor`, `isAlive`) for watching real
 processes, and `test/helpers/env.ts` (`withEnv`) for scoping environment variables.
