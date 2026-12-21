@@ -15,6 +15,7 @@
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
+import { existsSync } from "node:fs";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 interface NotificationCommand {
@@ -22,6 +23,8 @@ interface NotificationCommand {
   args(title: string, text: string): string[];
   /** Windows PowerShell receives the two values as JSON on stdin, avoiding argument escaping. */
   input?(title: string, text: string): string;
+  /** Environment overrides for commands that need a different D-Bus session. */
+  env?: NodeJS.ProcessEnv;
 }
 
 const WINDOWS_TOAST_SCRIPT = [
@@ -68,6 +71,19 @@ function assistantText(message: unknown): string | undefined {
   return parts.join("\n").trim();
 }
 
+/**
+ * Distrobox creates a private session bus which usually has no notification service. The host bus
+ * is mounted beside it; use that bus for notify-send when the current address has a host counterpart.
+ */
+function distroboxBusEnv(): NodeJS.ProcessEnv | undefined {
+  const address = process.env.DBUS_SESSION_BUS_ADDRESS;
+  const match = address?.match(/^unix:path=(\/run\/user\/[^;]+)$/);
+  if (!match) return undefined;
+  const hostPath = `/run/host${match[1]}`;
+  if (!existsSync(hostPath)) return undefined;
+  return { DBUS_SESSION_BUS_ADDRESS: `unix:path=${hostPath}` };
+}
+
 function platformCommand(platform: NodeJS.Platform, override?: string): NotificationCommand {
   if (override) return { executable: override, args: (title, text) => [title, text] };
 
@@ -96,7 +112,7 @@ function platformCommand(platform: NodeJS.Platform, override?: string): Notifica
     };
   }
 
-  return { executable: "notify-send", args: (title, text) => ["--", title, text] };
+  return { executable: "notify-send", args: (title, text) => ["--", title, text], env: distroboxBusEnv() };
 }
 
 export default function (pi: ExtensionAPI): void {
@@ -116,8 +132,9 @@ export default function (pi: ExtensionAPI): void {
     try {
       child = spawn(command.executable, command.args(title, text), {
         shell: false,
+        env: command.env ? { ...process.env, ...command.env } : process.env,
         // In RPC mode stdout is a protocol channel; notification output must never share it.
-        stdio: ["pipe", "ignore", "ignore"],
+        stdio: ["pipe", "ignore", "pipe"],
       });
     } catch (error) {
       warn(`could not start ${command.executable}: ${errorMessage(error)}`);
@@ -125,14 +142,22 @@ export default function (pi: ExtensionAPI): void {
     }
 
     active.add(child);
+    let stderr = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      // Drain stderr, but keep a bounded diagnostic if a command is unusually verbose.
+      stderr = `${stderr}${chunk.toString("utf8")}`.slice(-8192);
+    });
     let settled = false;
     const finish = (error?: unknown, exitCode?: number | null): void => {
       if (settled) return;
       settled = true;
       // Shutdown clears the set; a late close/error from an old child is not a new diagnostic.
       if (!active.delete(child)) return;
+      const detail = stderr.trim().replace(/\s+/g, " ").slice(0, 1000);
       if (error) warn(`notification command ${command.executable} failed: ${errorMessage(error)}`);
-      else if (exitCode !== 0) warn(`notification command ${command.executable} exited with code ${exitCode}.`);
+      else if (exitCode !== 0) {
+        warn(`notification command ${command.executable} exited with code ${exitCode}${detail ? `: ${detail}` : "."}`);
+      }
     };
 
     child.once("error", (error) => finish(error));

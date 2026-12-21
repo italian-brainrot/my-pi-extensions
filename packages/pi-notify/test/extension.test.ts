@@ -37,7 +37,14 @@ function assistant(stopReason: string, content: unknown[]) {
   return { type: "message_end", message: { role: "assistant", stopReason, content } };
 }
 
-function records(): Array<{ event: string; title: string; text: string; args: string[]; pid: number }> {
+function records(): Array<{
+  event: string;
+  title: string;
+  text: string;
+  args: string[];
+  pid: number;
+  dbusAddress: string | null;
+}> {
   if (!existsSync(log)) return [];
   return readFileSync(log, "utf8")
     .split("\n")
@@ -174,6 +181,23 @@ describe.skipIf(process.platform === "win32")("pi-notify", () => {
     }
   });
 
+  it("includes the notification command's stderr in diagnostics", async () => {
+    const notifications: string[] = [];
+    const loaded = await load({
+      FAKE_NOTIFY_EXIT_CODE: "1",
+      FAKE_NOTIFY_STDERR: "Failed to show notification: org.freedesktop.DBus.Error.ServiceUnknown",
+    });
+    const context = loaded.makeContext({
+      mode: "tui",
+      ui: { notify: (message: string) => notifications.push(message) },
+    });
+    await loaded.emit(assistant("stop", [{ type: "text", text: "hello" }]), context);
+
+    await waitFor(() => notifications.length > 0, "the command diagnostic", 5000);
+    expect(notifications.join(" ")).toContain("exited with code 1");
+    expect(notifications.join(" ")).toContain("ServiceUnknown");
+  });
+
   it("stops an active notification command on session shutdown", async () => {
     const gate = join(temp.path, "release-notifier");
     const loaded = await load({ FAKE_NOTIFY_GATE: gate });
@@ -202,5 +226,11 @@ describe.skipIf(process.platform === "win32")("pi-notify", () => {
     await waitForStarts(1);
     expect(starts()[0]).toEqual(expect.objectContaining({ title: "Pi: final", text: "native notification" }));
     expect(starts()[0]?.args[0]).toBe("--");
+
+    const currentAddress = process.env.DBUS_SESSION_BUS_ADDRESS;
+    const match = currentAddress?.match(/^unix:path=(\/run\/user\/[^;]+)$/);
+    const hostPath = match ? `/run/host${match[1]}` : undefined;
+    const expectedAddress = hostPath && existsSync(hostPath) ? `unix:path=${hostPath}` : (currentAddress ?? null);
+    expect(starts()[0]?.dbusAddress).toBe(expectedAddress);
   });
 });

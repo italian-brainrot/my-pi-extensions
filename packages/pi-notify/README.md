@@ -52,8 +52,10 @@ pi -e ./packages/pi-notify/src/index.ts
 | macOS                | `osascript` with `display notification`                         |
 | Windows              | `powershell.exe` with the native Windows toast notification API |
 
-Linux needs a running notification service and access to its D-Bus session. If you run Pi inside a
-container or distrobox, make sure that session bus is available there too.
+Linux needs a running notification service and access to its D-Bus session. Distrobox often creates a
+private session bus without that service. When the current address is `/run/user/...` and the matching
+`/run/host/run/user/.../bus` socket exists, the extension automatically uses the host bus for
+`notify-send`. You can also set `DBUS_SESSION_BUS_ADDRESS` to a host bus explicitly when starting Pi.
 
 `PI_NOTIFY_COMMAND` can select a different executable. It is an executable path, not a shell command:
 Pi invokes it without a shell and passes the notification title and message as its two arguments.
@@ -72,8 +74,9 @@ An invalid value is ignored with a warning and the default is used. Restart Pi a
 environment variables.
 
 Missing-command and process warnings are sent through Pi's UI in TUI mode, where they remain readable
-in the chat; other modes use stderr. Notification stdout and stderr are not shared with Pi's RPC
-output channel. Active notification commands are stopped on session shutdown.
+in the chat; other modes use stderr. A non-zero exit includes the command's stderr (bounded to keep the
+warning readable). Notification stdout is not shared with Pi's RPC output channel; stderr is captured
+for diagnostics rather than inherited. Active notification commands are stopped on session shutdown.
 
 ## Development
 
