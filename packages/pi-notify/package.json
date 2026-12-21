@@ -1,0 +1,26 @@
+{
+  "name": "pi-notify",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Show intermediate and final assistant messages as operating-system notifications.",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi",
+    "notify"
+  ],
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*"
+  }
+}

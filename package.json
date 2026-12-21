@@ -14,6 +14,7 @@
       "./packages/pi-compaction-notice/src/index.ts",
       "./packages/pi-context-nudge/src/index.ts",
       "./packages/pi-memory/src/index.ts",
+      "./packages/pi-notify/src/index.ts",
       "./packages/pi-subagent/src/index.ts",
       "./packages/pi-takeover/src/index.ts",
       "./packages/pi-tts/src/index.ts"
@@ -38,10 +39,10 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.3",
-    "@earendil-works/pi-agent-core": "1.8.0",
-    "@earendil-works/pi-ai": "1.8.0",
-    "@earendil-works/pi-coding-agent": "1.8.0",
-    "@earendil-works/pi-tui": "1.8.0",
+    "@earendil-works/pi-agent-core": "1.10.0",
+    "@earendil-works/pi-ai": "1.10.0",
+    "@earendil-works/pi-coding-agent": "1.10.0",
+    "@earendil-works/pi-tui": "1.10.0",
     "@types/node": "^22.20.5",
     "jiti": "2.7.0",
     "typebox": "1.3.27",

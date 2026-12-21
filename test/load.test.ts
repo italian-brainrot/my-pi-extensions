@@ -21,6 +21,7 @@ const EXPECTED = [
   },
   { package: "pi-context-nudge", tools: [], events: ["turn_end"] },
   { package: "pi-memory", tools: [], events: ["before_agent_start", "session_start"] },
+  { package: "pi-notify", tools: [], events: ["message_end", "session_shutdown"] },
   { package: "pi-subagent", tools: ["subagent"], events: [] },
   {
     package: "pi-takeover",
