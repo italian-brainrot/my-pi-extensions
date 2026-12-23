@@ -34,7 +34,7 @@ function usage(percent: number): { tokens: number; contextWindow: number; percen
 interface Turn {
   /** The percentage to report; null reports a reading with no percentage, and omitting it reports nothing. */
   at?: number | null;
-  /** The assistant message's stop reason, for the turns that do not end normally. */
+  /** The assistant message's stop reason. */
   stopReason?: string;
   /** Entries on the branch, in order from the start of the session. */
   branch?: unknown[];
@@ -187,6 +187,15 @@ describe("when it keeps quiet", () => {
     // unavailable. There is no threshold to compare against, and guessing would be a worse message.
     expect((await turnEnd({ at: null })).sent).toEqual([]);
     expect((await turnEnd()).sent).toEqual([]);
+  });
+
+  it("does not send after a final stop response", async () => {
+    ext = await loadExtension({ packageDir: packageDir("pi-context-nudge") });
+
+    // A steer queued here would be appended after the final assistant message and start another turn.
+    const result = await turnEnd({ at: 90, stopReason: "stop" });
+    expect(result.sent).toEqual([]);
+    expect(result.notices).toEqual([]);
   });
 
   it("skips a turn that ended aborted or errored", async () => {

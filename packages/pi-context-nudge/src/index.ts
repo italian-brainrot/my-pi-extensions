@@ -8,13 +8,13 @@
  * a handoff written at three quarters of a window costs nothing, while one forced by a compaction starts
  * from a summary of work the agent no longer has.
  *
- * What happens. At the end of every turn — `turn_end`, the first point in a run where that turn's tool
- * results are in the session, so the number read there is the one the next request would be sent with —
- * Pi's context estimate is read. At or above the threshold, and only the first time, the sentence goes
- * into the session as a user message queued with `deliverAs: "steer"`: Pi drains that queue before its
- * next model request, so the model reads it inside the same run, at a boundary that is never between a
- * tool call and its result. When the run had no further request of its own, that queued message is what
- * makes one, which is the point — a nudge the model only sees after it has stopped is a note to nobody.
+ * What happens. At the end of a turn that can continue — `turn_end`, the first point in a run where that
+ * turn's tool results are in the session, so the number read there is the one the next request would be
+ * sent with — Pi's context estimate is read. At or above the threshold, and only the first time, the
+ * sentence goes into the session as a user message queued with `deliverAs: "steer"`: Pi drains that queue
+ * before its next model request, so the model reads it inside the same run, at a boundary that is never
+ * between a tool call and its result. A response ending in `stopReason: "stop"` is final: queuing a steer
+ * there would put the notice after that response and create an extra turn, so those turns are skipped.
  *
  * Nothing is kept in the process. The nudge is a message, so the transcript is the state: what the next
  * turn asks is whether the model can still see an earlier one, and a compaction or a branch summary after
@@ -162,8 +162,10 @@ function percentUsed(ctx: ExtensionContext): number | undefined {
  *
  * `turn_end` is the boundary this waits for: the turn's assistant message and every tool result are
  * already persisted, so the estimate is the one the next request would carry, and a message queued here is
- * drained before that request. A run whose last turn ended in an abort or an error is skipped: the loop
- * leaves it without draining anything, and a queue an interruption is about to discard is not a delivery.
+ * drained before that request. A final `stop` response is skipped too: its queue would produce an extra
+ * turn after the final response instead of delivering the notice during work. Aborted and errored runs are
+ * skipped because the loop leaves without draining anything, and a queue an interruption discards is not a
+ * delivery.
  */
 function consider(pi: ExtensionAPI, ctx: ExtensionContext): void {
   if (AT <= 0) return;
@@ -194,6 +196,9 @@ function consider(pi: ExtensionAPI, ctx: ExtensionContext): void {
 export default function (pi: ExtensionAPI): void {
   pi.on("turn_end", (event, ctx) => {
     const stopReason = (event.message as { stopReason?: string } | undefined)?.stopReason;
+    // A normal final response has no next turn to receive a steer. Queuing one here would append the
+    // notice after that response and make Pi start another turn.
+    if (stopReason === "stop") return undefined;
     if (stopReason === "aborted" || stopReason === "error") return undefined;
     // Escape has already been pressed: the run is on its way out, and its queue goes with it.
     if (ctx.signal?.aborted) return undefined;

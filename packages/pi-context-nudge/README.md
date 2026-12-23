@@ -44,8 +44,9 @@ per climb up the context window.
 What it does at the end of a turn: read Pi's context estimate, and if it is at or above the threshold and
 this context has not been told yet, send the sentence as a user message queued with `deliverAs: "steer"`.
 Pi drains that queue before its next model request, so the agent reads it inside the same run, at a
-boundary that is never between a tool call and its result. If the run had no further request of its own,
-the queued message is what makes one — a note the model only sees after it has stopped is a note to nobody.
+boundary that is never between a tool call and its result. A response ending in `stopReason: "stop"` is
+final: the extension does not queue a steer there, because that would append the notice after the final
+answer and start an extra turn.
 
 It also says the figure to you, in the UI's notification line, since the agent gets a rounded threshold
 rather than a measurement:
@@ -75,6 +76,7 @@ of everything before it with a summary. So:
 | `/reload`, `/resume`, a session replacement, a fork | decided from the transcript, so nothing repeats and nothing is missed                   |
 | a run interrupted before the queue was drained      | not counted as told — the message never reached the transcript, so a later turn says it |
 | a turn that ended aborted or errored                | skipped: Pi leaves the run there without draining the queue                             |
+| a final response ending in `stopReason: "stop"`     | skipped: no notice after the final answer and no extra turn                             |
 | right after a compaction, before the next response  | silent: Pi reports no percentage yet, and guessing is a worse message                   |
 
 The measurement is Pi's own — `ctx.getContextUsage()` is what the footer shows, the same projected-context
