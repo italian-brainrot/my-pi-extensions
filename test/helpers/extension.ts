@@ -39,6 +39,12 @@ export interface SentMessage {
   options?: unknown;
 }
 
+/** A TUI-only custom entry appended through `pi.appendEntry`. */
+export interface AppendedEntry {
+  customType: string;
+  data: unknown;
+}
+
 export interface LoadedExtension {
   /** The recording stand-in handed to the extension factory. */
   api: ExtensionAPI;
@@ -48,6 +54,10 @@ export interface LoadedExtension {
   commands: Map<string, RegisteredCommand>;
   /** Messages the extension sent into the session through `pi.sendUserMessage`. */
   sent: SentMessage[];
+  /** Custom entries appended through `pi.appendEntry`, in call order. */
+  appendedEntries: AppendedEntry[];
+  /** TUI renderers registered with `pi.registerEntryRenderer`, by custom type. */
+  entryRenderers: Map<string, (entry: any, options: any, theme: any) => any>;
   /** Event handlers registered with `pi.on(event, handler)`. */
   handlers: Map<string, Array<(event: any, ctx: any) => unknown>>;
   /** Every `pi.*` member the extension touched, in order. Fails loudly for unknown members. */
@@ -182,6 +192,8 @@ export async function loadExtension(options: LoadOptions): Promise<LoadedExtensi
   const tools = new Map<string, ToolDefinition>();
   const commands = new Map<string, RegisteredCommand>();
   const sent: SentMessage[] = [];
+  const appendedEntries: AppendedEntry[] = [];
+  const entryRenderers = new Map<string, (entry: any, options: any, theme: any) => any>();
   const handlers = new Map<string, Array<(event: any, ctx: any) => unknown>>();
   const calls: RecordedCall[] = [];
   const modelsSet: any[] = [];
@@ -226,10 +238,20 @@ export async function loadExtension(options: LoadOptions): Promise<LoadedExtensi
           return (record: UsageRecord) => {
             usageRecords.push(record);
           };
+        case "appendEntry":
+          return (customType: string, data?: unknown) => {
+            appendedEntries.push({ customType, data });
+          };
+        case "registerEntryRenderer":
+          return (customType: string, renderer: (entry: any, options: any, theme: any) => any) => {
+            entryRenderers.set(customType, renderer);
+            return () => {
+              if (entryRenderers.get(customType) === renderer) entryRenderers.delete(customType);
+            };
+          };
         case "registerShortcut":
         case "registerFlag":
         case "registerMessageRenderer":
-        case "registerEntryRenderer":
         case "registerToolRenderer":
           return () => () => {};
         case "getFlagValue":
@@ -278,6 +300,8 @@ export async function loadExtension(options: LoadOptions): Promise<LoadedExtensi
     tools,
     commands,
     sent,
+    appendedEntries,
+    entryRenderers,
     handlers,
     calls,
     modelsSet,

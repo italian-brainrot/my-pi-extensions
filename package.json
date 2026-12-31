@@ -16,6 +16,7 @@
       "./packages/pi-memory/src/index.ts",
       "./packages/pi-notify/src/index.ts",
       "./packages/pi-subagent/src/index.ts",
+      "./packages/pi-system-prompt/src/index.ts",
       "./packages/pi-takeover/src/index.ts",
       "./packages/pi-tts/src/index.ts"
     ]

@@ -23,6 +23,7 @@ const EXPECTED = [
   { package: "pi-memory", tools: [], events: ["before_agent_start", "session_start"] },
   { package: "pi-notify", tools: [], events: ["message_end", "session_shutdown"] },
   { package: "pi-subagent", tools: ["subagent"], events: [] },
+  { package: "pi-system-prompt", tools: [], events: ["agent_start", "session_shutdown", "session_start"] },
   {
     package: "pi-takeover",
     tools: ["takeover"],

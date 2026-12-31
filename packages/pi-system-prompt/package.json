@@ -1,0 +1,27 @@
+{
+  "name": "pi-system-prompt",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Display Pi's full effective system prompt as a read-only, TUI-only entry",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi",
+    "system-prompt"
+  ],
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "@earendil-works/pi-tui": "*"
+  }
+}
