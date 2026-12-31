@@ -10,7 +10,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-import type { ExtensionAPI, ExtensionToolContext, ToolDefinition } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionToolContext, ToolDefinition, UsageRecord } from "@earendil-works/pi-coding-agent";
 import { EXTENSION_CONFIG_ENV_KEYS } from "./config-env.mjs";
 
 export type ToolExecute = (
@@ -58,6 +58,8 @@ export interface LoadedExtension {
   modelSet: { ok: boolean };
   /** Thinking levels the extension set with `pi.setThinkingLevel`, in order. */
   thinkingLevelsSet: unknown[];
+  /** Usage entries the extension recorded through `pi.appendUsage`. */
+  usageRecords: UsageRecord[];
   agentDir: string;
   cwd: string;
   /** Run a registered tool's execute with a default context. */
@@ -91,6 +93,8 @@ export interface LoadOptions {
   cwd?: string;
   /** Reuse an existing agent dir, which models a reload: same on-disk configuration, new runtime. */
   agentDir?: string;
+  /** Expose the Pi 1.12+ `pi.appendUsage` API; defaults to the older-host fallback. */
+  appendUsage?: boolean;
 }
 
 /**
@@ -182,6 +186,7 @@ export async function loadExtension(options: LoadOptions): Promise<LoadedExtensi
   const calls: RecordedCall[] = [];
   const modelsSet: any[] = [];
   const thinkingLevelsSet: unknown[] = [];
+  const usageRecords: UsageRecord[] = [];
   const modelSet = { ok: true };
 
   const api = new Proxy({} as ExtensionAPI, {
@@ -215,6 +220,11 @@ export async function loadExtension(options: LoadOptions): Promise<LoadedExtensi
         case "sendUserMessage":
           return (content: unknown, options?: unknown) => {
             sent.push({ content, options });
+          };
+        case "appendUsage":
+          if (!options.appendUsage) return undefined;
+          return (record: UsageRecord) => {
+            usageRecords.push(record);
           };
         case "registerShortcut":
         case "registerFlag":
@@ -273,6 +283,7 @@ export async function loadExtension(options: LoadOptions): Promise<LoadedExtensi
     modelsSet,
     modelSet,
     thinkingLevelsSet,
+    usageRecords,
     agentDir,
     cwd,
     makeContext(overrides) {

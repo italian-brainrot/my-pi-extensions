@@ -43,12 +43,12 @@ afterAll(() => ext?.dispose());
   both: that the list matches what the packages read, and that any script which spawns a `pi` in a
   temporary agent dir imports the list instead of spreading `process.env`.
 - imports the package entry point and calls its factory with a **recording `ExtensionAPI`** built on
-  a Proxy: `registerTool`, `on`, `registerCommand`, and friends are captured, and any other member
-  throws with a message telling you to add it to the harness, so tests never silently skip a code
-  path the extension added;
-- exposes `tools`, `commands`, `handlers`, `sent`, and `calls` for assertions, plus `modelsSet`,
-  `thinkingLevelsSet` and the mutable `modelSet.ok` (what `pi.setModel` answers, which is how a test
-  says the host refused a model) for extensions that change the model;
+  a Proxy: `registerTool`, `on`, `registerCommand`, and friends are captured, and unimplemented members
+  throw with a message telling you to add them to the harness, so tests never silently skip a code path
+  the extension added (`appendUsage` is the explicit opt-in exception described below);
+- exposes `tools`, `commands`, `handlers`, `sent`, `calls`, and `usageRecords` for assertions, plus
+  `modelsSet`, `thinkingLevelsSet` and the mutable `modelSet.ok` (what `pi.setModel` answers, which is
+  how a test says the host refused a model) for extensions that change the model;
 - `callTool(name, params, { signal, onUpdate, context })` runs a registered tool's `execute` with a
   hand-built `ExtensionToolContext`; `context` overrides land on the context, which is how you set
   `model`, `thinkingLevel`, `cwd`, `sessionId`, or `sessionFile`;
@@ -64,10 +64,11 @@ afterAll(() => ext?.dispose());
   from, so the queue is tested through the tool and the replacement through the command.
 - `dispose()` restores the environment and removes the temp directories.
 
-Options: `{ packageDir, entry, cwd, agentDir, env, settings }`. `settings` supplies the effective
-object returned by `pi.getSettings()` for extensions that read it after runtime binding (currently
-`pi-tts`). Reusing `agentDir` across two loads models a reload: the same on-disk configuration with a
-fresh runtime.
+Options: `{ packageDir, entry, cwd, agentDir, env, settings, appendUsage }`. `settings` supplies the
+effective object returned by `pi.getSettings()` for extensions that read it after runtime binding
+(currently `pi-tts`). `appendUsage: true` exposes the Pi 1.12+ `pi.appendUsage` API and records its
+arguments; the default models an older host without that API. Reusing `agentDir` across two loads
+models a reload: the same on-disk configuration with a fresh runtime.
 
 Two small helpers come with it: `test/helpers/wait.ts` (`waitFor`, `isAlive`) for watching real
 processes, and `test/helpers/env.ts` (`withEnv`) for scoping environment variables.
@@ -121,7 +122,8 @@ the sleeps short and always clean up: end each test by stopping what it started,
 `packages/pi-subagent/test/fixtures/fake-pi.mjs` stands in for it: it speaks the slice of
 `pi --mode json` the extension parses and writes what it was invoked with into a temp directory the
 test reads back. The extension finds its entry point through `process.argv[1]`, so tests wrap the
-call in `withPiArgv(fakePi, …)`.
+call in `withPiArgv(fakePi, …)`. `packages/pi-subagent/test/session.test.ts` complements this with a
+real Pi and the scripted provider, covering the nested process and inherited `-e` flags end to end.
 
 **Assert on the prompt an extension produces, not on how it built it.** An extension that shapes the
 system prompt registers no tool, so the harness's `emit` is the whole interface: fire

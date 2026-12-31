@@ -5,18 +5,19 @@
  * The prompt is piped to the nested `pi` on stdin, and the nested run reports no
  * `subagent` tool of its own, so delegation does not cascade.
  *
- * The subagent's token use and cost are returned as the tool result's `usage`, so
- * session totals and the cost breakdown include what the subagent spent.
+ * The subagent's token use and cost are recorded with `pi.appendUsage` on Pi 1.12+,
+ * with the tool result's `usage` as a fallback for older hosts, so session totals
+ * and the cost breakdown include what the subagent spent exactly once.
  */
 
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Message, Usage } from "@earendil-works/pi-ai";
-import { type ExtensionAPI, getMarkdownTheme } from "@earendil-works/pi-coding-agent";
+import { type ExtensionAPI, getMarkdownTheme, type UsageRecord } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
@@ -32,10 +33,15 @@ const MAX_DEPTH = readNonNegativeInt(process.env.PI_SUBAGENT_MAX_DEPTH, 1);
 
 /** Subagent stderr is a diagnostic, so keep only its tail. */
 const MAX_STDERR_CHARS = 64_000;
+/** The model-facing result is bounded too; the complete transcript stays in details. */
+const MAX_MODEL_OUTPUT_CHARS = 64_000;
+const OUTPUT_TRUNCATION_NOTICE = "\n\n[subagent output truncated; full transcript is in the tool details]";
 
 function readNonNegativeInt(value: string | undefined, fallback: number): number {
-  const parsed = Number.parseInt(value ?? "", 10);
-  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+  const text = value?.trim() ?? "";
+  if (!/^\d+$/.test(text)) return fallback;
+  const parsed = Number(text);
+  return Number.isSafeInteger(parsed) && parsed >= 0 ? parsed : fallback;
 }
 
 interface UsageStats {
@@ -51,7 +57,16 @@ interface UsageStats {
   totalTokens: number;
   reasoning?: number;
   cacheWrite1h?: number;
+  imageOutput?: number;
 }
+
+interface CostAggregation {
+  observed: boolean;
+  allProvider: boolean;
+}
+
+/** Bookkeeping stays out of the public `details.usage` shape. */
+const costAggregations = new WeakMap<UsageStats, CostAggregation>();
 
 interface SubagentDetails {
   prompt: string;
@@ -62,6 +77,13 @@ interface SubagentDetails {
   model?: string;
   stopReason?: string;
   errorMessage?: string;
+  signal?: NodeJS.Signals | null;
+}
+
+interface ModelUsage {
+  provider: string;
+  model: string;
+  usage: UsageStats;
 }
 
 interface RunResult {
@@ -69,15 +91,32 @@ interface RunResult {
   messages: Message[];
   stderr: string;
   usage: UsageStats;
+  usageByModel: Map<string, ModelUsage>;
   model?: string;
   stopReason?: string;
   errorMessage?: string;
+  signal?: NodeJS.Signals | null;
 }
 
 type DisplayItem = { type: "text"; text: string } | { type: "toolCall"; name: string; args: Record<string, any> };
 
 function asString(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
+}
+
+function capModelOutput(text: string, suffix = ""): string {
+  // Keep a provider warning such as the length-limit hint after the truncation notice.
+  const keptSuffix = suffix.slice(0, MAX_MODEL_OUTPUT_CHARS);
+  const textLimit = MAX_MODEL_OUTPUT_CHARS - keptSuffix.length;
+  if (text.length <= textLimit) return `${text}${keptSuffix}`;
+
+  const notice = OUTPUT_TRUNCATION_NOTICE.slice(0, textLimit);
+  let end = Math.max(0, textLimit - notice.length);
+  // Keep a surrogate pair together when the cap lands between its two code units.
+  if (end > 0 && end < text.length && /[\uD800-\uDBFF]/.test(text.charAt(end - 1)) && /[\uDC00-\uDFFF]/.test(text.charAt(end))) {
+    end--;
+  }
+  return `${text.slice(0, end)}${notice}${keptSuffix}`;
 }
 
 function toFiniteNumber(value: unknown, fallback = 0): number {
@@ -128,16 +167,32 @@ function accumulateUsage(target: UsageStats, source: Record<string, any> | undef
   if (Number.isFinite(source.reasoning)) {
     target.reasoning = toFiniteNumber(target.reasoning, 0) + source.reasoning;
   }
+  if (Number.isFinite(source.imageOutput)) {
+    target.imageOutput = toFiniteNumber(target.imageOutput, 0) + source.imageOutput;
+  }
 
-  const totalTokens = toFiniteNumber(source.totalTokens, 0);
+  const input = toFiniteNumber(source.input, 0);
+  const output = toFiniteNumber(source.output, 0);
+  const cacheRead = toFiniteNumber(source.cacheRead, 0);
+  const cacheWrite = toFiniteNumber(source.cacheWrite, 0);
+  const componentTokens = input + output + cacheRead + cacheWrite;
+  const reportedTotal = toFiniteNumber(source.totalTokens, 0);
+  const totalTokens = reportedTotal > 0 ? reportedTotal : componentTokens;
   if (totalTokens > 0) {
-    // `totalTokens` is the context size of one response: the largest is the
-    // live context, the sum is the usage total.
+    // `totalTokens` describes one response: the largest is the live context,
+    // while the sum is the usage total. Older providers can leave it zero.
     target.totalTokens += totalTokens;
     target.contextTokens = Math.max(target.contextTokens, totalTokens);
   }
 
   const cost = source.cost;
+  // A missing cost is unknown, not provider-reported. Conservatively clear the
+  // flag if any response in the aggregate lacks that metadata.
+  const aggregation = costAggregations.get(target) ?? { observed: false, allProvider: true };
+  const providerTotal = typeof cost === "object" && cost !== null && cost.totalFromProvider === true;
+  aggregation.allProvider = aggregation.observed ? aggregation.allProvider && providerTotal : providerTotal;
+  aggregation.observed = true;
+  costAggregations.set(target, aggregation);
   if (typeof cost === "number") {
     target.cost += toFiniteNumber(cost, 0);
   } else if (cost && typeof cost === "object") {
@@ -151,29 +206,78 @@ function accumulateUsage(target: UsageStats, source: Record<string, any> | undef
 
 /**
  * The subagent's model calls happen in another process, so pi cannot see them.
- * Reporting them as the tool result's `usage` is what keeps the session cost
- * total and the per-model cost breakdown accurate.
+ * Convert the aggregate for older hosts; Pi 1.12 uses the per-model records
+ * assembled by `recordSubagentUsage` instead.
  */
 function toProviderUsage(usage: UsageStats): Usage {
+  const input = toFiniteNumber(usage.input, 0);
+  const output = toFiniteNumber(usage.output, 0);
+  const cacheRead = toFiniteNumber(usage.cacheRead, 0);
+  const cacheWrite = toFiniteNumber(usage.cacheWrite, 0);
+  const costAggregation = costAggregations.get(usage);
   const providerUsage: Usage = {
-    input: toFiniteNumber(usage.input, 0),
-    output: toFiniteNumber(usage.output, 0),
-    cacheRead: toFiniteNumber(usage.cacheRead, 0),
-    cacheWrite: toFiniteNumber(usage.cacheWrite, 0),
-    totalTokens: toFiniteNumber(usage.totalTokens, 0),
+    input,
+    output,
+    cacheRead,
+    cacheWrite,
+    totalTokens: usage.totalTokens > 0 ? usage.totalTokens : input + output + cacheRead + cacheWrite,
     cost: {
       input: toFiniteNumber(usage.costParts.input, 0),
       output: toFiniteNumber(usage.costParts.output, 0),
       cacheRead: toFiniteNumber(usage.costParts.cacheRead, 0),
       cacheWrite: toFiniteNumber(usage.costParts.cacheWrite, 0),
       total: toFiniteNumber(usage.cost, 0),
+      ...(costAggregation?.observed && costAggregation.allProvider ? { totalFromProvider: true } : {}),
     },
   };
 
   if (usage.cacheWrite1h !== undefined) providerUsage.cacheWrite1h = toFiniteNumber(usage.cacheWrite1h, 0);
   if (usage.reasoning !== undefined) providerUsage.reasoning = toFiniteNumber(usage.reasoning, 0);
+  if (usage.imageOutput !== undefined) providerUsage.imageOutput = toFiniteNumber(usage.imageOutput, 0);
 
   return providerUsage;
+}
+
+function splitModel(value: string | undefined, fallbackProvider = "unknown"): { provider: string; model: string } {
+  const raw = value || "unknown";
+  const slash = raw.indexOf("/");
+  if (slash > 0) return { provider: raw.slice(0, slash), model: raw.slice(slash + 1) };
+  return { provider: fallbackProvider, model: raw };
+}
+
+/**
+ * Pi 1.12 attributes usage entries to a model; tool-result usage is instead
+ * bucketed as `Tools/summaries`. Record each model bucket once and omit the
+ * corresponding tool-result usage, or the session would count it twice. Older
+ * hosts keep the tool-result fallback. If only some appends fail, return just
+ * the unrecorded buckets so successful entries are not counted again.
+ */
+function recordSubagentUsage(pi: ExtensionAPI, result: RunResult): Usage | undefined {
+  let canAppend = false;
+  try {
+    canAppend = typeof pi.appendUsage === "function";
+  } catch {
+    // Older hosts and minimal test APIs do not expose the method.
+  }
+  if (!canAppend) return toProviderUsage(result.usage);
+
+  const unrecorded = emptyUsage();
+  let failed = false;
+  let buckets = 0;
+  for (const bucket of result.usageByModel.values()) {
+    buckets++;
+    const usage = toProviderUsage(bucket.usage);
+    try {
+      const record: UsageRecord = { kind: "subagent", provider: bucket.provider, model: bucket.model, usage };
+      pi.appendUsage(record);
+    } catch {
+      failed = true;
+      accumulateUsage(unrecorded, usage);
+    }
+  }
+
+  if (buckets === 0) return toProviderUsage(result.usage);
+  return failed ? toProviderUsage(unrecorded) : undefined;
 }
 
 function formatTokens(count: number): string {
@@ -361,6 +465,150 @@ function getDisplayItems(messages: Message[]): DisplayItem[] {
   return items;
 }
 
+const CLI_VALUE_FLAGS = new Set([
+  "--agent-dir",
+  "--api-key",
+  "--append-system-prompt",
+  "--exclude-tools",
+  "-xt",
+  "--extension",
+  "-e",
+  "--fork",
+  "--list-models",
+  "--mode",
+  "--model",
+  "--models",
+  "--name",
+  "-n",
+  "--prompt-template",
+  "--provider",
+  "--resume",
+  "--session",
+  "--session-dir",
+  "--session-id",
+  "--skill",
+  "--system-prompt",
+  "--theme",
+  "--thinking",
+  "--tools",
+  "-t",
+  "--tui-mode",
+  "--use-theme",
+]);
+
+const FORWARDED_VALUE_FLAGS = new Set([
+  "--exclude-tools",
+  "-xt",
+  "--extension",
+  "-e",
+  "--prompt-template",
+  "--skill",
+  "--theme",
+  "--tools",
+  "-t",
+]);
+const FORWARDED_PATH_FLAGS = new Set(["--extension", "-e", "--prompt-template", "--skill", "--theme"]);
+const FORWARDED_BOOLEAN_FLAGS = new Set([
+  "--approve",
+  "-a",
+  "--no-approve",
+  "-na",
+  "--no-builtin-tools",
+  "-nbt",
+  "--no-context-files",
+  "-nc",
+  "--no-extensions",
+  "-ne",
+  "--no-mcp",
+  "--no-prompt-templates",
+  "-np",
+  "--no-skills",
+  "-ns",
+  "--no-themes",
+  "--no-tools",
+  "-nt",
+  "--offline",
+]);
+
+function resolveCliResource(value: string): string {
+  const trimmed = value.trim();
+  if (/^(npm|git|github|https?|ssh|builtin):/.test(trimmed) || trimmed.startsWith("file://")) return value;
+
+  const expanded =
+    value === "~" ? os.homedir() : value.startsWith("~/") || value.startsWith("~\\") ? path.join(os.homedir(), value.slice(2)) : value;
+  return path.isAbsolute(expanded) ? expanded : path.resolve(process.cwd(), expanded);
+}
+
+/**
+ * Keep the parent's resource and tool selection when starting the nested CLI. In
+ * particular, `-e`/`-ne` are easy to lose: without them a child silently loads a
+ * different set of extensions (or none of the fake/test provider). Prompt and
+ * model flags are deliberately not copied; the child gets those explicitly below.
+ */
+function inheritedCliArgs(): string[] {
+  const args = process.argv.slice(2);
+  const forwarded: string[] = [];
+
+  for (let i = 0; i < args.length; i++) {
+    const arg = args[i]!;
+    if (arg === "--") break;
+
+    if (CLI_VALUE_FLAGS.has(arg)) {
+      const value = args[++i];
+      if (value === undefined) break;
+      if (FORWARDED_VALUE_FLAGS.has(arg)) {
+        forwarded.push(arg, FORWARDED_PATH_FLAGS.has(arg) ? resolveCliResource(value) : value);
+      }
+      continue;
+    }
+
+    if (FORWARDED_BOOLEAN_FLAGS.has(arg)) forwarded.push(arg);
+    // Positional arguments are prompts or @files. Skip them, but keep looking:
+    // Pi accepts resource flags after a prompt too. A literal option-looking
+    // prompt is protected by the `--` branch above.
+    if (!arg.startsWith("-") || arg.startsWith("@")) continue;
+  }
+
+  return forwarded;
+}
+
+/** Signal the nested CLI and, on POSIX, the process group it leads. */
+function signalSubagent(proc: ChildProcess, signal: NodeJS.Signals): void {
+  const pid = proc.pid;
+  if (pid === undefined) return;
+
+  if (process.platform === "win32") {
+    if (signal === "SIGKILL") {
+      try {
+        const killer = spawn("taskkill", ["/pid", String(pid), "/T", "/F"], { stdio: "ignore" });
+        killer.on("error", () => {});
+      } catch {
+        // Fall back to terminating the leader below.
+      }
+    }
+    try {
+      proc.kill(signal);
+    } catch {
+      // The process may have exited between the abort and the signal.
+    }
+    return;
+  }
+
+  try {
+    // detached: true makes the child a process-group leader, so this also
+    // reaches shell commands and other descendants it started.
+    process.kill(-pid, signal);
+    return;
+  } catch {
+    // The group may already be gone; try the leader as a fallback.
+  }
+  try {
+    proc.kill(signal);
+  } catch {
+    // The process may have exited between the abort and the signal.
+  }
+}
+
 function getPiInvocation(args: string[]): { command: string; args: string[] } {
   const currentScript = process.argv[1];
   const isBunVirtualScript = currentScript?.startsWith("/$bunfs/root/");
@@ -392,16 +640,18 @@ async function runSubagent(
   prompt: string,
   signal: AbortSignal | undefined,
 ): Promise<RunResult> {
-  const args: string[] = ["--mode", "json", "-p", "--no-session"];
+  const args: string[] = [...inheritedCliArgs(), "--mode", "json", "-p", "--no-session"];
 
   if (model) args.push("--model", model);
   if (thinkingLevel) args.push("--thinking", thinkingLevel);
 
+  const requestedModel = splitModel(model);
   const currentResult: RunResult = {
     exitCode: 0,
     messages: [],
     stderr: "",
     usage: emptyUsage(),
+    usageByModel: new Map(),
     model,
   };
 
@@ -414,6 +664,7 @@ async function runSubagent(
 
   let wasAborted = false;
   let stdinError: Error | undefined;
+  let cleanupOnExit: (() => void) | undefined;
 
   const exitCode = await new Promise<number>((resolve) => {
     const invocation = getPiInvocation(args);
@@ -424,6 +675,7 @@ async function runSubagent(
     const proc = spawn(invocation.command, invocation.args, {
       cwd,
       shell: false,
+      detached: process.platform !== "win32",
       stdio: ["pipe", "pipe", "pipe"],
       env: { ...process.env, PI_SUBAGENT_DEPTH: String(CURRENT_DEPTH + 1) },
     });
@@ -440,17 +692,27 @@ async function runSubagent(
     let abortListener: (() => void) | undefined;
     let killTimer: NodeJS.Timeout | undefined;
     let settled = false;
+    let groupMayRemain = false;
 
     const cleanup = () => {
       if (signal && abortListener) {
         signal.removeEventListener("abort", abortListener);
       }
 
-      if (killTimer) {
+      if (wasAborted && process.platform !== "win32" && proc.pid !== undefined) {
+        try {
+          process.kill(-proc.pid, 0);
+        } catch (error) {
+          if ((error as NodeJS.ErrnoException).code === "ESRCH") groupMayRemain = false;
+        }
+      }
+      if (killTimer && (!wasAborted || !groupMayRemain)) {
         clearTimeout(killTimer);
         killTimer = undefined;
       }
     };
+
+    cleanupOnExit = cleanup;
 
     const processLine = (line: string) => {
       if (!line.trim()) return;
@@ -461,34 +723,66 @@ async function runSubagent(
       } catch {
         return;
       }
+      if (!event || typeof event !== "object") return;
+
+      if (event.type === "agent_settled" && event.aborted === true) {
+        // JSON mode can exit zero after an aborted run. The settlement is the
+        // run-level signal when no final assistant message was emitted.
+        currentResult.stopReason = "aborted";
+        currentResult.errorMessage ||= asString(event.errorMessage) || "Subagent was aborted";
+      }
 
       // `message_end` is the authoritative record for every role: the starting user
       // message, assistant responses, and tool results. JSON mode has no
       // `tool_result_end` event, so that name would silently match nothing.
-      if (event.type === "message_end" && event.message) {
+      if (event.type === "message_end" && event.message && typeof event.message === "object") {
         const msg = event.message as Message;
         currentResult.messages.push(msg);
 
         if (msg.role === "assistant") {
           currentResult.usage.turns++;
-          accumulateUsage(currentResult.usage, (msg as any).usage);
+          const usage = (msg as any).usage as Record<string, any> | undefined;
+          accumulateUsage(currentResult.usage, usage);
 
-          if (!currentResult.model && (msg as any).model) {
-            currentResult.model = asString((msg as any).model);
+          if (usage) {
+            const rawModel = asString((msg as any).responseModel ?? (msg as any).model, requestedModel.model);
+            const parsedModel = splitModel(rawModel, requestedModel.provider);
+            const explicitProvider = asString((msg as any).provider);
+            const provider = explicitProvider || parsedModel.provider;
+            const modelId = explicitProvider ? rawModel : parsedModel.model;
+            const key = `${provider}/${modelId}`;
+            let bucket = currentResult.usageByModel.get(key);
+            if (!bucket) {
+              bucket = { provider, model: modelId, usage: emptyUsage() };
+              currentResult.usageByModel.set(key, bucket);
+            }
+            bucket.usage.turns++;
+            accumulateUsage(bucket.usage, usage);
           }
 
-          if ((msg as any).stopReason) {
-            currentResult.stopReason = asString((msg as any).stopReason);
+          const messageProvider = asString((msg as any).provider);
+          const responseModel = asString((msg as any).responseModel ?? (msg as any).model);
+          if (messageProvider && responseModel) {
+            currentResult.model = `${messageProvider}/${responseModel}`;
+          } else if (!currentResult.model && responseModel) {
+            currentResult.model = responseModel;
           }
+
+          const stopReason = asString((msg as any).stopReason);
+          if (stopReason) currentResult.stopReason = stopReason;
 
           if ((msg as any).errorMessage) {
             currentResult.errorMessage = asString((msg as any).errorMessage);
+          } else if (stopReason && stopReason !== "error" && stopReason !== "aborted") {
+            // A later successful/retry turn supersedes an earlier assistant
+            // error; do not report that old error over the final process failure.
+            currentResult.errorMessage = undefined;
           }
         }
       }
     };
 
-    const finish = (code: number) => {
+    const finish = (code: number | null, signal?: NodeJS.Signals | null) => {
       if (settled) return;
 
       settled = true;
@@ -498,6 +792,15 @@ async function runSubagent(
 
       if (buffer.trim()) {
         processLine(buffer);
+      }
+
+      if (signal) currentResult.signal = signal;
+      if (typeof code !== "number") {
+        currentResult.errorMessage ||= signal ? `Subagent was terminated by ${signal}` : "Subagent exited without an exit code";
+        currentResult.stopReason ||= "error";
+        cleanup();
+        resolve(1);
+        return;
       }
 
       cleanup();
@@ -522,8 +825,8 @@ async function runSubagent(
       }
     });
 
-    proc.on("close", (code) => {
-      finish(code ?? 0);
+    proc.on("close", (code, signal) => {
+      finish(code, signal);
     });
 
     proc.on("error", (err) => {
@@ -536,27 +839,26 @@ async function runSubagent(
 
     if (signal) {
       const killProc = () => {
+        if (settled || wasAborted) return;
         wasAborted = true;
+        groupMayRemain = process.platform !== "win32" && proc.pid !== undefined;
 
-        try {
-          proc.kill("SIGTERM");
-        } catch {
-          // Ignore.
-        }
+        signalSubagent(proc, "SIGTERM");
 
         killTimer = setTimeout(() => {
-          if (!proc.killed) {
-            try {
-              proc.kill("SIGKILL");
-            } catch {
-              // Ignore.
-            }
+          // ChildProcess.killed means a signal was sent, not that the process
+          // exited. Escalate even if the leader closed: a descendant can still
+          // hold the group open. cleanup() disarms the timer when the group is
+          // already gone; keep it referenced while the group may remain so a
+          // one-shot parent cannot exit before the descendants are killed.
+          if (settled && !groupMayRemain) {
+            killTimer = undefined;
+            return;
           }
+          signalSubagent(proc, "SIGKILL");
+          groupMayRemain = false;
+          killTimer = undefined;
         }, 5000);
-
-        if (typeof (killTimer as any).unref === "function") {
-          (killTimer as any).unref();
-        }
       };
 
       abortListener = killProc;
@@ -567,7 +869,7 @@ async function runSubagent(
         signal.addEventListener("abort", killProc, { once: true });
       }
     }
-  });
+  }).finally(() => cleanupOnExit?.());
 
   currentResult.exitCode = exitCode;
 
@@ -583,8 +885,10 @@ async function runSubagent(
     }
   }
 
-  if (stdinError && !currentResult.errorMessage) {
-    currentResult.errorMessage = `Failed to send the prompt to the subagent: ${stdinError.message}`;
+  if (stdinError) {
+    currentResult.errorMessage ||= `Failed to send the prompt to the subagent: ${stdinError.message}`;
+    if (currentResult.exitCode === 0) currentResult.exitCode = 1;
+    if (currentResult.stopReason !== "aborted") currentResult.stopReason = "error";
   }
 
   return currentResult;
@@ -615,6 +919,7 @@ export default function (pi: ExtensionAPI) {
       const prompt = asString(params.prompt);
       const model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
       const cwd = ctx.cwd || process.cwd();
+      const sessionId = ctx.sessionManager?.getSessionId?.();
 
       if (!prompt.trim()) {
         return {
@@ -635,7 +940,7 @@ export default function (pi: ExtensionAPI) {
           content: [
             {
               type: "text",
-              text: `Subagent failed: ${message}`,
+              text: capModelOutput(`Subagent failed: ${message}`),
             },
           ],
           details: {
@@ -655,10 +960,21 @@ export default function (pi: ExtensionAPI) {
 
       const isError = isFailedResult(result.exitCode, result.stopReason);
       const finalOutput = getFinalOutput(result.messages);
+      let canRecordToSession = sessionId !== undefined;
+      try {
+        // `pi.appendUsage` belongs to the runtime's current session. If this
+        // tool call outlived a session replacement, keep the usage on the old
+        // tool result rather than charging the replacement session.
+        canRecordToSession = canRecordToSession && ctx.sessionManager?.getSessionId?.() === sessionId;
+      } catch {
+        canRecordToSession = false;
+      }
+      const toolUsage = canRecordToSession ? recordSubagentUsage(pi, result) : toProviderUsage(result.usage);
 
       // A clean stop reason with a non-zero exit code is still a failure, and saying so
       // keeps the message from reading like "Subagent stop: ...".
-      const failureLabel = result.stopReason && result.stopReason !== "stop" ? result.stopReason : `failed (exit code ${result.exitCode})`;
+      const failureLabel =
+        result.stopReason === "error" || result.stopReason === "aborted" ? result.stopReason : `failed (exit code ${result.exitCode})`;
 
       const details: SubagentDetails = {
         prompt,
@@ -669,6 +985,7 @@ export default function (pi: ExtensionAPI) {
         model: result.model,
         stopReason: result.stopReason,
         errorMessage: result.errorMessage,
+        signal: result.signal,
       };
 
       if (isError) {
@@ -678,11 +995,11 @@ export default function (pi: ExtensionAPI) {
           content: [
             {
               type: "text",
-              text: `Subagent ${failureLabel}: ${errorText}`,
+              text: capModelOutput(`Subagent ${failureLabel}: ${errorText}`),
             },
           ],
           details,
-          usage: toProviderUsage(result.usage),
+          usage: toolUsage,
           isError: true,
         };
       }
@@ -694,11 +1011,11 @@ export default function (pi: ExtensionAPI) {
         content: [
           {
             type: "text",
-            text: `${finalOutput || "(no output)"}${lengthHint}`,
+            text: capModelOutput(finalOutput || "(no output)", lengthHint),
           },
         ],
         details,
-        usage: toProviderUsage(result.usage),
+        usage: toolUsage,
       };
     },
 

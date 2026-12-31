@@ -19,6 +19,10 @@ pi --mode json -p --no-session [--model <provider>/<id>] [--thinking <level>]   
 ```
 
 so it is a fresh session with the current model and thinking level, not a fork of your context.
+The child also inherits the parent's extension, resource, and tool-selection CLI flags (including
+`-e`/`--extension` and `-ne`/`--no-extensions`), so trying an extension with `pi -e ...` does not
+silently give the child a different provider or tool set. Local resource paths are resolved against
+the parent process's working directory; prompt and model flags are not duplicated.
 
 ## Install
 
@@ -49,7 +53,7 @@ pi -e ./packages/pi-subagent/src/index.ts
 ```text
 > use the subagent tool to read packages/pi-bg-tasks/src/index.ts and list every env var it reads
   ✓ subagent  read packages/pi-bg-tasks/src/index.ts and list …
-    1 turn · 4.2k in / 610 out · fake/model
+    1 turn ↑4.2k ↓610 ctx:4.8k fake/model
     <the subagent's answer>
 ```
 
@@ -70,21 +74,28 @@ Read at startup, so changes need a restart rather than `/reload`.
 
 ### Cost reporting
 
-The subagent's model calls happen in another process, which Pi cannot see. The extension returns
-them as the tool result's `usage`, which is what keeps your session total and per-model breakdown
-accurate: summed input, output, cache read/write, and cost, with context size taken from the largest
-single subagent response rather than the sum.
+The subagent's model calls happen in another process, which Pi cannot see. On Pi 1.12+, the extension
+records per-model usage with `pi.appendUsage` and leaves the tool result's `usage` empty, avoiding
+double counting while keeping the session total and per-model breakdown accurate. Older hosts use the
+tool result's `usage` as a fallback. Totals include summed input, output, cache read/write,
+reasoning/image-output splits, and cost, with context size taken from the largest single subagent
+response rather than the sum. Provider-reported cost metadata is preserved when it is available.
+
+Model-facing output is capped at 64,000 characters, with a truncation notice; the complete transcript
+and output remain available in the tool result's `details` for the UI.
 
 ### Failure cases
 
-| Situation                            | What the model sees                                                          |
-| ------------------------------------ | ---------------------------------------------------------------------------- |
-| Empty prompt                         | `Subagent needs a non-empty prompt.` and no process is started.              |
-| Nested `pi` cannot be started        | `Subagent failed: Failed to start subagent: …`                               |
-| Subagent exited non-zero             | `Subagent failed (exit code N): …` with its stderr or last output.           |
-| Subagent reported an error stop      | `Subagent error: <message>`                                                  |
-| You cancelled the tool call          | The nested process is sent SIGTERM, then SIGKILL; the result says `aborted`. |
-| Subagent hit its output length limit | The answer is returned with a note that it may be cut off.                   |
+| Situation                            | What the model sees                                                                                                                  |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Empty prompt                         | `Subagent needs a non-empty prompt.` and no process is started.                                                                      |
+| Nested `pi` cannot be started        | `Subagent failed: Failed to start subagent: …`                                                                                       |
+| Subagent exited non-zero             | `Subagent failed (exit code N): …` with its stderr or last output.                                                                   |
+| Subagent reported an error stop      | `Subagent error: <message>`                                                                                                          |
+| You cancelled the tool call          | The nested process (and its process group on POSIX) is sent SIGTERM, then SIGKILL after the grace period; the result says `aborted`. |
+| Nested process was signal-killed     | Reported as a failure, even if the JSON-mode process exit code is zero.                                                              |
+| Subagent hit its output length limit | The answer is returned with a note that it may be cut off.                                                                           |
+| Answer exceeds the output cap        | The model receives a bounded answer with a truncation notice; `details` keeps the full transcript.                                   |
 
 ## Development
 
@@ -96,4 +107,6 @@ npx vitest --run packages/pi-subagent
 
 Tests drive the tool against `test/fixtures/fake-pi.mjs`, a stand-in that speaks the same
 `pi --mode json` slice the extension parses, so usage aggregation, stream reassembly, aborts, and
-the nesting guard are covered without spending tokens. See [docs/testing.md](../../docs/testing.md).
+the nesting guard are covered without spending tokens. `test/session.test.ts` also runs a real Pi
+with a scripted provider to verify that explicitly loaded extensions reach the nested process.
+See [docs/testing.md](../../docs/testing.md).

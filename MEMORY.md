@@ -9,7 +9,7 @@ here, and anything they already say does not belong in this file either.
 
 Pi behaviour that its own docs do not state — read out of the installed sources or watched in a real
 session, not assumed. Written against 1.4.0, with the compaction paths below re-read from 1.8.0 sources.
-The pinned host is now 1.10.0 (the whole suite went green on it); where no test reaches a claim below,
+The pinned host is now 1.12.0 (the whole suite went green on it); where no test reaches a claim below,
 read the pinned source again before relying on it.
 
 - The loader caches extension modules by cwd (`loadExtensionsCached`). `clearExtensionCache()` — run by
@@ -34,10 +34,13 @@ read the pinned source again before relying on it.
 - Pi creates one `AbortController` per agent run (`Agent.runWithLifecycle`) and passes that signal to
   every tool call in the run. An `abort` listener therefore outlives the call that installed it and
   fires on an unrelated Escape later in the same run. Remove every listener in the `finally` of the
-  call that installed it.
+  call that installed it. `ChildProcess.killed` only means a signal was sent, not that the process
+  exited; escalation must use the close/group state.
 - A tool result reaches the model only through `content`. `details` and `structuredContent` go to the
   UI and nothing else, so anything the model must see is in `content`, and whatever goes there needs
-  its own cap; the full payload belongs in `details`. A tool that _throws_ is not special either:
+  its own cap; the full payload belongs in `details`. Pi JSON mode can still exit zero after an
+  aborted or failed assistant response, so nested runners must inspect `agent_settled.aborted` and
+  assistant `stopReason`, not just the process exit code. A tool that _throws_ is not special either:
   `agent-loop.js`'s `createErrorToolResult` puts the thrown message in `content: [{ text: … }]` with
   `isError`, so throwing and returning an error result differ only in the sentence the model reads.
 - A custom entry appended in `newSession({ setup })` is visible through `getBranch()` in the new
@@ -139,6 +142,14 @@ read the pinned source again before relying on it.
   conversation history before this point was compacted into the following summary: …"); that replay exists
   only in the projection. The session file keeps the `compaction` entry, not the replayed message, so a test
   asserting "the human prompted only once" reads the transcript, not what the model was shown.
+- Pi 1.12 buckets tool-result usage as `Tools/summaries`, not by model. Subagent usage that must appear
+  in the per-model breakdown belongs in `pi.appendUsage`; do not also leave the same usage on the tool
+  result or session totals double-count it. Older hosts need the tool-result fallback. Capture the
+  session id before async work and re-check it before appending; a replacement session must not receive
+  the old call's usage.
+- Pi 1.12 `Usage` also carries optional `imageOutput` and `cost.totalFromProvider` fields. Aggregating
+  usage across processes must preserve those splits and only claim a provider-reported total when every
+  observed cost does.
 - `ctx.getContextUsage()` reads the same projection estimate auto-compaction triggers on, whose tokens are
   the last non-aborted assistant usage (`totalTokens || input + output + cacheRead + cacheWrite`) plus a
   char/4 estimate of everything after it. `percent` is `null` between a compaction and the next assistant

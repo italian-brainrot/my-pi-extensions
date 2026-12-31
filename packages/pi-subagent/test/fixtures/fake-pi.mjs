@@ -10,11 +10,13 @@
  * Controlled entirely through FAKE_PI_* environment variables.
  */
 
+import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const dir = process.env.FAKE_PI_DIR || "";
 const sleepMs = Number(process.env.FAKE_PI_SLEEP_MS ?? 0);
+const ignoreSigterm = process.env.FAKE_PI_IGNORE_SIGTERM === "1";
 
 function record(name, payload) {
   if (!dir) return;
@@ -27,7 +29,7 @@ function record(name, payload) {
 
 process.on("SIGTERM", () => {
   record("signal.json", { signal: "SIGTERM" });
-  process.exit(143);
+  if (!ignoreSigterm) process.exit(143);
 });
 
 let prompt = "";
@@ -42,6 +44,18 @@ process.stdin.on("end", async () => {
     cwd: process.cwd(),
     prompt,
   });
+
+  if (process.env.FAKE_PI_WORKER === "1") {
+    const worker = spawn(process.execPath, ["-e", "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"], {
+      stdio: "ignore",
+    });
+    record("worker.json", { pid: worker.pid });
+    worker.unref();
+  }
+
+  if (process.env.FAKE_PI_SELF_KILL === "1") {
+    process.kill(process.pid, "SIGKILL");
+  }
 
   if (sleepMs > 0) {
     await new Promise((resolve) => setTimeout(resolve, sleepMs));
@@ -69,6 +83,9 @@ process.stdin.on("end", async () => {
     process.stdout.write(`${JSON.stringify({ type: "message_end" })}\n`);
     process.stdout.write(`${JSON.stringify({ type: "other_event", message: { role: "assistant", content: [] } })}\n`);
   }
+  if (process.env.FAKE_PI_NULL === "1") {
+    process.stdout.write("null\n");
+  }
 
   await emit({ role: "user", content: [{ type: "text", text: prompt }] });
 
@@ -82,6 +99,8 @@ process.stdin.on("end", async () => {
     await emit({
       role: "assistant",
       model: turn.model ?? "fake/model",
+      ...(turn.provider ? { provider: turn.provider } : {}),
+      ...(turn.responseModel ? { responseModel: turn.responseModel } : {}),
       stopReason: turn.stopReason ?? "stop",
       ...(turn.errorMessage ? { errorMessage: turn.errorMessage } : {}),
       ...(turn.usage ? { usage: turn.usage } : {}),
@@ -90,6 +109,10 @@ process.stdin.on("end", async () => {
     if (turn.toolCall) {
       await emit({ role: "toolResult", toolCallId: `call-${turn.toolCall}`, content: [{ type: "text", text: "tool output" }] });
     }
+  }
+
+  if (process.env.FAKE_PI_SETTLED_ABORTED === "1") {
+    process.stdout.write(`${JSON.stringify({ type: "agent_settled", aborted: true })}\n`);
   }
 
   if (process.env.FAKE_PI_STDERR) {

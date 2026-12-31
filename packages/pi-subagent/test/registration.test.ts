@@ -53,10 +53,19 @@ describe("registration", () => {
   });
 
   it("falls back to the default depth for unusable environment values", async () => {
-    for (const value of ["", "abc", "-2", "NaN", "Infinity"]) {
+    for (const value of ["", "abc", "-2", "NaN", "Infinity", "0junk", "1.5"]) {
       vi.resetModules();
       const loaded = await loadExtension({ packageDir: packageDir("pi-subagent"), env: { PI_SUBAGENT_MAX_DEPTH: value } });
       expect([...loaded.tools.keys()], `PI_SUBAGENT_MAX_DEPTH=${JSON.stringify(value)}`).toEqual(["subagent"]);
+      loaded.dispose();
+    }
+  });
+
+  it("does not parse a partially numeric depth as a real nesting level", async () => {
+    for (const value of ["1junk", "1.5"]) {
+      vi.resetModules();
+      const loaded = await loadExtension({ packageDir: packageDir("pi-subagent"), env: { PI_SUBAGENT_DEPTH: value } });
+      expect([...loaded.tools.keys()], `PI_SUBAGENT_DEPTH=${JSON.stringify(value)}`).toEqual(["subagent"]);
       loaded.dispose();
     }
   });
