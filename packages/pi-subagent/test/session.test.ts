@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { withoutScrubbedEnv } from "../../../test/helpers/config-env.mjs";
@@ -14,6 +14,15 @@ const RULES = [
 function piBinary(): string {
   const bundled = resolve(repoRoot, "node_modules", ".bin", "pi");
   return existsSync(bundled) ? bundled : (process.env.PI_BIN ?? "pi");
+}
+
+function findSessionFiles(directory: string): string[] {
+  if (!existsSync(directory)) return [];
+  return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) return findSessionFiles(path);
+    return entry.isFile() && entry.name.endsWith(".jsonl") ? [path] : [];
+  });
 }
 
 /** Run one shot Pi with a scripted provider, without using the caller's session or credentials. */
@@ -79,7 +88,7 @@ async function runPi(cwd: string, agentDir: string): Promise<{ stdout: string; s
 }
 
 describe("a subagent in a real Pi process", () => {
-  it("keeps explicitly loaded providers and extensions in the nested process", async () => {
+  it("keeps explicitly loaded providers and extensions in the nested process and saves its session", async () => {
     const agentDir = makeTempDir("subagent-agent-");
     const cwd = makeTempDir("subagent-cwd-");
 
@@ -109,6 +118,24 @@ describe("a subagent in a real Pi process", () => {
       expect(calls.map((call) => call.call)).toEqual([0, 0, 1]);
       expect(calls.map((call) => call.lastUser)).toEqual(["parent prompt", "child task", "parent prompt"]);
       expect(calls.every((call) => call.model === "fake/fake")).toBe(true);
+
+      // The parent is deliberately ephemeral, so the one saved session is the child's. Its
+      // transcript must contain only the child's fresh conversation, not the parent's context.
+      const sessionFiles = findSessionFiles(join(agentDir.path, "sessions"));
+      expect(sessionFiles).toHaveLength(1);
+      const savedEntries = readFileSync(sessionFiles[0]!, "utf8")
+        .split("\n")
+        .filter((line) => line.trim())
+        .map((line) => JSON.parse(line) as any);
+      expect(savedEntries[0]).toMatchObject({ type: "session", cwd: cwd.path });
+      const savedMessages = savedEntries.filter((entry) => entry.type === "message").map((entry) => entry.message);
+      const savedUsers = savedMessages.filter((message) => message.role === "user");
+      const savedAssistants = savedMessages.filter((message) => message.role === "assistant");
+      expect(savedUsers).toHaveLength(1);
+      expect(savedUsers[0].content).toEqual([{ type: "text", text: "child task" }]);
+      expect(savedAssistants).toHaveLength(1);
+      expect(savedAssistants[0].content[0]).toMatchObject({ type: "text", text: "child answer" });
+      expect(JSON.stringify(savedEntries)).not.toContain("parent prompt");
     } finally {
       agentDir.dispose();
       cwd.dispose();

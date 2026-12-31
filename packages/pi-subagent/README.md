@@ -15,11 +15,13 @@ subtree, checking an assumption. The subagent's tokens and cost still land in th
 The subagent runs:
 
 ```bash
-pi --mode json -p --no-session [--model <provider>/<id>] [--thinking <level>]   # prompt on stdin
+pi --mode json -p [--model <provider>/<id>] [--thinking <level>]   # prompt on stdin
 ```
 
-so it is a fresh session with the current model and thinking level, not a fork of your context.
-The child also inherits the parent's extension, resource, and tool-selection CLI flags (including
+so it is a fresh, automatically saved session with the current model and thinking level, not a fork
+of your context. Its JSONL transcript is separate from the parent session and can be inspected or
+resumed with Pi's session picker (`pi --resume`, or `/resume` in the TUI). The child also inherits
+the parent's extension, resource, and tool-selection CLI flags (including
 `-e`/`--extension` and `-ne`/`--no-extensions`), so trying an extension with `pi -e ...` does not
 silently give the child a different provider or tool set. Local resource paths are resolved against
 the parent process's working directory; prompt and model flags are not duplicated.
@@ -108,5 +110,6 @@ npx vitest --run packages/pi-subagent
 Tests drive the tool against `test/fixtures/fake-pi.mjs`, a stand-in that speaks the same
 `pi --mode json` slice the extension parses, so usage aggregation, stream reassembly, aborts, and
 the nesting guard are covered without spending tokens. `test/session.test.ts` also runs a real Pi
-with a scripted provider to verify that explicitly loaded extensions reach the nested process.
+with a scripted provider to verify that explicitly loaded extensions reach the nested process and
+that its fresh transcript is saved as an inspectable session.
 See [docs/testing.md](../../docs/testing.md).

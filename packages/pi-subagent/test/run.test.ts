@@ -71,7 +71,7 @@ describe("running a subagent", () => {
       },
     );
 
-    expect(invocation?.argv).toEqual(["--mode", "json", "-p", "--no-session", "--model", "prov/model-x", "--thinking", "high"]);
+    expect(invocation?.argv).toEqual(["--mode", "json", "-p", "--model", "prov/model-x", "--thinking", "high"]);
     expect(invocation?.prompt).toBe("  do the thing \n");
     expect(invocation?.cwd).toBe(ext.cwd);
     // The child is told it is one level deeper, which is what stops nested delegation.
@@ -97,17 +97,7 @@ describe("running a subagent", () => {
     try {
       const { invocation } = await runStub("work", {});
 
-      expect(invocation?.argv).toEqual([
-        "-ne",
-        "-e",
-        resolve(process.cwd(), "fake.ts"),
-        "--tools",
-        "read,bash",
-        "--mode",
-        "json",
-        "-p",
-        "--no-session",
-      ]);
+      expect(invocation?.argv).toEqual(["-ne", "-e", resolve(process.cwd(), "fake.ts"), "--tools", "read,bash", "--mode", "json", "-p"]);
     } finally {
       process.argv = savedArgv;
     }

@@ -622,7 +622,7 @@ async function runSubagent(
   prompt: string,
   signal: AbortSignal | undefined,
 ): Promise<RunResult> {
-  const args: string[] = [...inheritedCliArgs(), "--mode", "json", "-p", "--no-session"];
+  const args: string[] = [...inheritedCliArgs(), "--mode", "json", "-p"];
 
   if (model) args.push("--model", model);
   if (thinkingLevel) args.push("--thinking", thinkingLevel);
