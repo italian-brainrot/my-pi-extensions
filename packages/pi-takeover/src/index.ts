@@ -3,8 +3,9 @@
  *
  * Only one conversation fits in the KV cache at a time, so autonomy here cannot come from running
  * agents side by side. It comes from replacing them: `takeover` ends this agent and starts another one
- * whose entire context is the prompt the first one wrote. Implementer, then reviewer, then implementer,
- * until nothing is blocking — one live session the whole way.
+ * whose conversation context is the prompt the first one wrote, with the original user request carried
+ * in the takeover system section. Implementer, then reviewer, then implementer, until nothing is blocking —
+ * one live session the whole way.
  *
  * A takeover is what `/new` does, initiated by the agent instead of the user: Pi tears the current
  * session down (its run is aborted and disposed) and creates a new session file, linked to the old one
@@ -66,8 +67,10 @@
  * in the transcript, invisible to the model — and the section this extension adds to that session's
  * system prompt is rendered from it, so lineage survives a reload and a resume. It says that the session
  * arrived through a takeover, where the chain stands (its position, and the cap, when there is one), and
- * names the previous session's file. The chain line is there because the cap is the loop's brake, and an
- * agent in an unattended loop that only meets it by being refused cannot wind the loop down.
+ * names the previous session's file and carries the original user message forward through the chain. It
+ * also explains that the current conversation's user message is the previous agent's handoff. The chain
+ * line is there because the cap is the loop's brake, and an agent in an unattended loop that only meets it
+ * by being refused cannot wind the loop down.
  *
  * The model survives as well, and only because it is carried. A replacement is Pi's `/new`, which
  * resolves the model from settings, so a model the outgoing agent had switched to — session-scoped, the
@@ -202,6 +205,8 @@ interface ChainState {
   count: number;
   /** The session the chain is standing in; see `handChainToIncomingSession`. */
   owner?: string;
+  /** The human prompt that started the chain, retained if a branch loses its lineage entry. */
+  originalUserMessage?: string;
   updatedAt: string;
 }
 
@@ -223,6 +228,8 @@ interface TakeoverEntry {
   maxChain: number;
   fromSession?: string;
   prompt: string;
+  /** The human prompt that started the conversation, carried unchanged through later takeovers. */
+  originalUserMessage?: string;
   /** The model the session it replaced was running on. */
   model?: ModelSelection;
 }
@@ -283,7 +290,11 @@ function removeFile(path: string): void {
 function readChain(): ChainState | undefined {
   const chain = readJsonFile<ChainState>(CHAIN_FILE);
   if (!chain || typeof chain.id !== "string" || typeof chain.count !== "number") return undefined;
-  return { ...chain, owner: typeof chain.owner === "string" ? chain.owner : undefined };
+  return {
+    ...chain,
+    owner: typeof chain.owner === "string" ? chain.owner : undefined,
+    originalUserMessage: typeof chain.originalUserMessage === "string" ? chain.originalUserMessage : undefined,
+  };
 }
 
 function resetChain(reason: string): void {
@@ -521,7 +532,14 @@ function pruneDiscardedPrompts(): void {
  * what keeps it out of the transcript diff and out of the provider cache's way.
  */
 function renderSection(info: TakeoverEntry): string {
-  const lines = [`You are spawned by an earlier agent via a takeover.`];
+  const lines = [
+    `You are spawned by an earlier agent via a takeover.`,
+    `The user message in this conversation is the previous agent's handoff prompt, not a message from the user.`,
+  ];
+
+  if (info.originalUserMessage !== undefined) {
+    lines.push(`The original user message from before the takeover is:\n\n${info.originalUserMessage}`);
+  }
 
   // The cap is the loop's brake. An agent that only meets it by being refused cannot wind the loop down,
   // so the section says where the chain stands, in the same numbers the transcript marker shows.
@@ -597,10 +615,54 @@ function lineageOf(ctx: ExtensionContext): TakeoverEntry | undefined {
       maxChain: typeof data.maxChain === "number" ? data.maxChain : MAX_CHAIN,
       fromSession: typeof data.fromSession === "string" ? data.fromSession : undefined,
       prompt: typeof data.prompt === "string" ? data.prompt : "",
+      originalUserMessage: typeof data.originalUserMessage === "string" ? data.originalUserMessage : undefined,
       ...(model ? { model } : {}),
     };
   }
 
+  return undefined;
+}
+
+/** Extract the text of a user message without dropping text blocks or image-only messages. */
+function userMessageText(content: unknown): string | undefined {
+  if (typeof content === "string") return content;
+  if (!Array.isArray(content)) return undefined;
+
+  const parts = content.filter((block: any) => block?.type === "text" && typeof block.text === "string");
+  return parts.length > 0 ? parts.map((block: any) => block.text).join("") : undefined;
+}
+
+/**
+ * The human prompt that started this conversation.
+ *
+ * A takeover session's first user message is the previous agent's handoff, not the human's prompt.
+ * Once a lineage entry exists, its saved origin is therefore authoritative. For the first session in
+ * a chain, the first user message on the branch is the original prompt.
+ */
+function originalUserMessageOf(ctx: ExtensionContext): string | undefined {
+  const lineage = lineageOf(ctx);
+  if (lineage?.originalUserMessage !== undefined) return lineage.originalUserMessage;
+
+  // The chain file is the fallback when branch navigation has trimmed the lineage entry. Never take
+  // an origin from an unrelated chain that happens to be in the shared agent dir.
+  const chain = readChain();
+  if (chain) {
+    const sameChain = lineage ? lineage.chainId.length > 0 && chain.id === lineage.chainId : chain.owner === sessionKey(ctx);
+    if (sameChain && chain.originalUserMessage !== undefined) return chain.originalUserMessage;
+  }
+
+  // An old lineage entry did not have an origin of its own. Its first user message is the handoff,
+  // so do not mistake that message for the human's original prompt.
+  if (lineage) return undefined;
+
+  const entries = ctx.sessionManager?.getBranch?.();
+  if (!Array.isArray(entries)) return undefined;
+
+  for (const entry of entries) {
+    if (entry?.type !== "message" || entry.message?.role !== "user") continue;
+    const text = userMessageText(entry.message.content);
+    if (text !== undefined) return text;
+  }
   return undefined;
 }
 
@@ -775,6 +837,7 @@ async function applyTakeover(ctx: ExtensionCommandContext, options: { freshChain
     }
 
     const selection = selectionOf(ctx);
+    const originalUserMessage = originalUserMessageOf(ctx);
 
     const info: TakeoverEntry = {
       handoffId: handoff.id,
@@ -783,6 +846,7 @@ async function applyTakeover(ctx: ExtensionCommandContext, options: { freshChain
       maxChain: MAX_CHAIN,
       fromSession: ctx.sessionManager.getSessionFile(),
       prompt: handoff.prompt,
+      ...(originalUserMessage !== undefined ? { originalUserMessage } : {}),
       ...(selection ? { model: selection } : {}),
     };
 
@@ -794,6 +858,7 @@ async function applyTakeover(ctx: ExtensionCommandContext, options: { freshChain
       id: chainId,
       count: position,
       owner: sessionKey(ctx),
+      ...(originalUserMessage !== undefined ? { originalUserMessage } : {}),
       updatedAt: new Date().toISOString(),
     } satisfies ChainState);
 
@@ -913,7 +978,7 @@ const takeoverTool: ToolDefinition<typeof TakeoverParams, TakeoverToolDetails> =
   name: "takeover",
   label: "Takeover",
   description:
-    "End this session and hand the work to a fresh agent that starts with only your prompt. " +
+    "End this session and hand the work to a fresh agent with your prompt and the original user request in its takeover instructions. " +
     "If running takeover loop, instruct it to also use takeover.",
   parameters: TakeoverParams,
 
@@ -954,7 +1019,7 @@ const takeoverTool: ToolDefinition<typeof TakeoverParams, TakeoverToolDetails> =
         {
           type: "text",
           text:
-            `Takeover queued${limit}. It applies when this turn ends: the next agent starts with your prompt and nothing else. ` +
+            `Takeover queued${limit}. It applies when this turn ends: the next agent starts with your prompt and the original user request in its takeover instructions. ` +
             `${replaced ? "It replaces the handoff you queued earlier in this turn. " : ""}` +
             "Do not start new work — say anything you still need to say, then end the turn.",
         },

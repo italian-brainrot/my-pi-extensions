@@ -1,12 +1,14 @@
 # pi-takeover
 
-End the running agent, and start a fresh one whose entire context is the prompt the old one wrote.
+End the running agent, and start a fresh one whose conversation context is the prompt the old one wrote,
+with the original user request carried in its takeover system section.
 
 Only one conversation fits in the KV cache at a time, so autonomy cannot come from running agents side
 by side. It comes from replacing them. The `takeover` tool takes one argument — the handoff prompt — and
-when the current turn ends, the session is replaced by a new agent that starts from that prompt and
-nothing else. An implementer hands to a reviewer, the reviewer hands back, and the loop runs to
-"nothing is blocking" with exactly one live session the whole time.
+when the current turn ends, the session is replaced by a new agent that starts from that prompt, with the
+original user request also present in its takeover system section. An implementer hands to a reviewer,
+the reviewer hands back, and the loop runs to "nothing is blocking" with exactly one live session the
+whole time.
 
 ## Install
 
@@ -56,8 +58,10 @@ new work.
 - the model and thinking level the session it replaced was running on, including one that agent had
   switched to for itself;
 - a `<takeover>` section in its system prompt: its position in the chain and how many takeovers are left
-  before the cap, and the path of the previous session file, which it is free to read if the handoff left
-  something out;
+  before the cap, the path of the previous session file, and the original user message from before the
+  chain. The section also says that the current conversation's user message is the previous agent's
+  handoff prompt, not a message from the user; later takeovers keep the original message rather than
+  replacing it with an earlier handoff;
 - a transcript marker (`↳ takeover #2 from <session>`, expandable, which also shows the model it put the
   session on) that the model never sees, so the human can follow the chain;
 - a session name taken from the first line of the handoff (`takeover #2: REVIEW: …`).
@@ -123,7 +127,8 @@ plain run of digits is ignored with a warning on stderr; the default below is wh
 | `PI_TAKEOVER_DEBUG`              | off      | `1` writes what happened to stderr                                         |
 
 State: `<agent-dir>/takeover/` — `pending.json` (the queue, and the session it belongs to), `chain.json`
-(the count, the chain id, and the session that owes it), `discarded-*.md` (the newest 20).
+(the count, the chain id, the session that owes it, and the original user message), `discarded-*.md`
+(the newest 20). The same original message is stored in each session's takeover lineage entry.
 
 ## Worth knowing
 

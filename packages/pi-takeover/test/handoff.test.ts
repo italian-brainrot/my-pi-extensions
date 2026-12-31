@@ -124,11 +124,24 @@ describe("applying a handoff", () => {
     expect(replacement.sent).toEqual([HANDOFF]);
   });
 
-  it("links the new session to the one it replaced and records the handoff in it", async () => {
+  it("links the new session to the one it replaced and records the handoff and original user message", async () => {
     const replacement: Replacement = { entries: [], sent: [], calls: 0 };
-    await queue();
+    const originalUserMessage = "Implement the original request.";
+    const branch = [
+      {
+        type: "message",
+        id: "user-1",
+        parentId: null,
+        timestamp: new Date().toISOString(),
+        message: { role: "user", content: originalUserMessage },
+      },
+    ];
+    const base = ext.makeContext({ sessionFile: OUTGOING });
+    const sessionManager = { ...base.sessionManager, getBranch: () => branch };
+    await ext.callTool("takeover", { prompt: HANDOFF }, { context: { sessionFile: OUTGOING, sessionManager } });
 
     const { overrides } = outgoingContext(replacement);
+    overrides.sessionManager = sessionManager;
     await ext.runCommand("takeover-apply", "", overrides);
 
     expect(replacement.parentSession).toBe(OUTGOING);
@@ -139,8 +152,48 @@ describe("applying a handoff", () => {
       maxChain: 12,
       fromSession: OUTGOING,
       prompt: HANDOFF,
+      originalUserMessage,
     });
     expect(replacement.name).toContain("takeover #1");
+  });
+
+  it("keeps the chain origin when the branch no longer has its lineage entry", async () => {
+    const { mkdirSync, writeFileSync } = await import("node:fs");
+    const originalUserMessage = "Implement the original request.";
+    mkdirSync(join(ext.agentDir, "takeover"), { recursive: true });
+    writeFileSync(
+      join(ext.agentDir, "takeover", "chain.json"),
+      JSON.stringify({
+        id: "chain-1",
+        count: 1,
+        owner: `file:${OUTGOING}`,
+        originalUserMessage,
+        updatedAt: new Date().toISOString(),
+      }),
+    );
+
+    // This is the previous agent's handoff, not the human's original request. With the lineage entry
+    // trimmed, the chain state is the only safe source of the origin.
+    const branch = [
+      {
+        type: "message",
+        id: "user-1",
+        parentId: null,
+        timestamp: new Date().toISOString(),
+        message: { role: "user", content: HANDOFF },
+      },
+    ];
+    const base = ext.makeContext({ sessionFile: OUTGOING });
+    const sessionManager = { ...base.sessionManager, getBranch: () => branch };
+    await ext.callTool("takeover", { prompt: "Next handoff" }, { context: { sessionFile: OUTGOING, sessionManager } });
+
+    const replacement: Replacement = { entries: [], sent: [], calls: 0 };
+    const { overrides } = outgoingContext(replacement);
+    overrides.sessionManager = sessionManager;
+    await ext.runCommand("takeover-apply", "", overrides);
+
+    expect(replacement.entries[0]!.data.originalUserMessage).toBe(originalUserMessage);
+    expect(replacement.entries[0]!.data.originalUserMessage).not.toBe(HANDOFF);
   });
 
   it("advances the chain and clears the queue", async () => {

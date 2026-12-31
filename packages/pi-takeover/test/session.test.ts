@@ -23,6 +23,7 @@ import { withoutScrubbedEnv } from "../../../test/helpers/config-env.mjs";
 import { makeTempDir, repoRoot, type TempDir } from "../../../test/helpers/extension.ts";
 import { waitFor } from "../../../test/helpers/wait.ts";
 
+const ORIGINAL = "Implement the change, then hand it to a reviewer.";
 const REVIEW = "REVIEW: check the change and report what is still blocking.";
 const MERGE = "MERGE: nothing is blocking, merge it and report the merge commit.";
 
@@ -137,7 +138,7 @@ beforeAll(async () => {
   await ask({ id: "model", type: "set_model", provider: "fake", modelId: "other" });
   await ask({ id: "thinking", type: "set_thinking_level", level: "medium" });
 
-  child.stdin.write(`${JSON.stringify({ id: "prompt", type: "prompt", message: "Implement the change, then hand it to a reviewer." })}\n`);
+  child.stdin.write(`${JSON.stringify({ id: "prompt", type: "prompt", message: ORIGINAL })}\n`);
 });
 
 afterAll(async () => {
@@ -185,7 +186,7 @@ describe("a takeover in a running pi", () => {
 
     // The chain: implementer, reviewer, merge. Each session's first message is the previous agent's
     // handoff prompt, and only the sessions that arrived that way carry the lineage section.
-    expect(opening!.lastUser).toContain("Implement the change");
+    expect(opening!.lastUser).toBe(ORIGINAL);
     expect(opening!.systemTakeoverSection).toEqual([null]);
 
     // And the whole chain ran on the model the first session had chosen for itself: a replacement would
@@ -195,8 +196,14 @@ describe("a takeover in a running pi", () => {
 
     const reviewer = calls.find((entry) => entry.lastUser === REVIEW);
     const merger = calls.find((entry) => entry.lastUser === MERGE);
-    expect(reviewer?.systemTakeoverSection[0]).toContain("previous session file is");
-    expect(merger?.systemTakeoverSection[0]).toContain("previous session file is");
+    for (const call of [reviewer, merger]) {
+      const section = call?.systemTakeoverSection[0];
+      expect(section).toContain("previous session file is");
+      expect(section).toContain(ORIGINAL);
+      expect(section).toContain("previous agent");
+      expect(section).not.toContain(REVIEW);
+      expect(section).not.toContain(MERGE);
+    }
 
     const sessions = sessionFiles();
     expect(sessions).toHaveLength(3);
@@ -222,9 +229,10 @@ describe("a takeover in a running pi", () => {
     expect(lineageOf(second)[0].data).toMatchObject({
       position: 1,
       prompt: REVIEW,
+      originalUserMessage: ORIGINAL,
       model: { provider: "fake", id: "other", thinkingLevel: "medium" },
     });
-    expect(lineageOf(third)[0].data).toMatchObject({ position: 2, prompt: MERGE });
+    expect(lineageOf(third)[0].data).toMatchObject({ position: 2, prompt: MERGE, originalUserMessage: ORIGINAL });
 
     const chain = JSON.parse(readFileSync(join(agentDir.path, "takeover", "chain.json"), "utf8"));
     expect(chain.count).toBe(2);
