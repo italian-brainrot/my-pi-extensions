@@ -19,9 +19,10 @@ pi --mode json -p [--model <provider>/<id>] [--thinking <level>]   # prompt on s
 ```
 
 so it is a fresh, automatically saved session with the current model and thinking level, not a fork
-of your context. Its JSONL transcript is separate from the parent session and can be inspected or
-resumed with Pi's session picker (`pi --resume`, or `/resume` in the TUI). The child also inherits
-the parent's extension, resource, and tool-selection CLI flags (including
+of your context. Before the requested prompt, the child is told that it is a subagent and that its
+final response will be returned to the parent agent. Its JSONL transcript is separate from the parent
+session and can be inspected or resumed with Pi's session picker (`pi --resume`, or `/resume` in the
+TUI). The child also inherits the parent's extension, resource, and tool-selection CLI flags (including
 `-e`/`--extension` and `-ne`/`--no-extensions`), so trying an extension with `pi -e ...` does not
 silently give the child a different provider or tool set. Local resource paths are resolved against
 the parent process's working directory; prompt and model flags are not duplicated.

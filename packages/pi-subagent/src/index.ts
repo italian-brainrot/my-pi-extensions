@@ -34,6 +34,9 @@ const MAX_DEPTH = readNonNegativeInt(process.env.PI_SUBAGENT_MAX_DEPTH, 1);
 /** Subagent stderr is a diagnostic, so keep only its tail. */
 const MAX_STDERR_CHARS = 64_000;
 
+/** Tell the nested agent that its answer goes back to the parent agent. */
+const SUBAGENT_PROMPT_PREFIX = "You are a subagent spawned by another agent. Your final response will be returned to the parent agent.\n\n";
+
 function readNonNegativeInt(value: string | undefined, fallback: number): number {
   const text = value?.trim() ?? "";
   if (!/^\d+$/.test(text)) return fallback;
@@ -665,7 +668,7 @@ async function runSubagent(
     proc.stdin?.on("error", (err) => {
       stdinError = err instanceof Error ? err : new Error(String(err));
     });
-    proc.stdin?.end(prompt);
+    proc.stdin?.end(SUBAGENT_PROMPT_PREFIX + prompt);
 
     let buffer = "";
     const stdoutDecoder = new StringDecoder("utf8");

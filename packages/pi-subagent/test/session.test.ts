@@ -5,6 +5,8 @@ import { describe, expect, it } from "vitest";
 import { withoutScrubbedEnv } from "../../../test/helpers/config-env.mjs";
 import { makeTempDir, repoRoot } from "../../../test/helpers/extension.ts";
 
+const SUBAGENT_PROMPT_PREFIX = "You are a subagent spawned by another agent. Your final response will be returned to the parent agent.\n\n";
+
 const RULES = [
   { when: { lastUserIncludes: "child task" }, respond: { text: "child answer" } },
   { when: { usedTool: "subagent" }, respond: { text: "parent done" } },
@@ -116,7 +118,7 @@ describe("a subagent in a real Pi process", () => {
         .map((line) => JSON.parse(line) as any);
       // The child has its own fake-model extension instance, so its first call is also call 0.
       expect(calls.map((call) => call.call)).toEqual([0, 0, 1]);
-      expect(calls.map((call) => call.lastUser)).toEqual(["parent prompt", "child task", "parent prompt"]);
+      expect(calls.map((call) => call.lastUser)).toEqual(["parent prompt", `${SUBAGENT_PROMPT_PREFIX}child task`, "parent prompt"]);
       expect(calls.every((call) => call.model === "fake/fake")).toBe(true);
 
       // The parent is deliberately ephemeral, so the one saved session is the child's. Its
@@ -132,7 +134,7 @@ describe("a subagent in a real Pi process", () => {
       const savedUsers = savedMessages.filter((message) => message.role === "user");
       const savedAssistants = savedMessages.filter((message) => message.role === "assistant");
       expect(savedUsers).toHaveLength(1);
-      expect(savedUsers[0].content).toEqual([{ type: "text", text: "child task" }]);
+      expect(savedUsers[0].content).toEqual([{ type: "text", text: `${SUBAGENT_PROMPT_PREFIX}child task` }]);
       expect(savedAssistants).toHaveLength(1);
       expect(savedAssistants[0].content[0]).toMatchObject({ type: "text", text: "child answer" });
       expect(JSON.stringify(savedEntries)).not.toContain("parent prompt");

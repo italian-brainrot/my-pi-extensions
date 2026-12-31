@@ -6,6 +6,7 @@ import { type LoadedExtension, loadExtension, makeTempDir, packageDir, withPiArg
 import { isAlive, waitFor } from "../../../test/helpers/wait.ts";
 
 const fakePi = new URL("./fixtures/fake-pi.mjs", import.meta.url).pathname;
+const SUBAGENT_PROMPT_PREFIX = "You are a subagent spawned by another agent. Your final response will be returned to the parent agent.\n\n";
 
 let ext: LoadedExtension;
 
@@ -62,8 +63,8 @@ describe("running a subagent", () => {
     expect(result.details.model).toBe("fake/model");
   });
 
-  it("hands the prompt to the nested pi with the session's model and thinking level", async () => {
-    const { invocation } = await runStub(
+  it("hands the prefixed prompt to the nested pi with the session's model and thinking level", async () => {
+    const { result, invocation } = await runStub(
       "  do the thing \n",
       {},
       {
@@ -72,7 +73,8 @@ describe("running a subagent", () => {
     );
 
     expect(invocation?.argv).toEqual(["--mode", "json", "-p", "--model", "prov/model-x", "--thinking", "high"]);
-    expect(invocation?.prompt).toBe("  do the thing \n");
+    expect(invocation?.prompt).toBe(`${SUBAGENT_PROMPT_PREFIX}  do the thing \n`);
+    expect(result.details.prompt).toBe("  do the thing \n");
     expect(invocation?.cwd).toBe(ext.cwd);
     // The child is told it is one level deeper, which is what stops nested delegation.
     expect(invocation?.depth).toBe("1");
