@@ -36,6 +36,10 @@ read the pinned source again before relying on it.
   fires on an unrelated Escape later in the same run. Remove every listener in the `finally` of the
   call that installed it. `ChildProcess.killed` only means a signal was sent, not that the process
   exited; escalation must use the close/group state.
+- A pending tool call does not keep Node alive by itself. `pi-bg-tasks` deliberately polls leftover
+  process groups with unref'd timers; public `bg_stop` and the abort path in `runWithTimeout` use a
+  scoped ref'd keep-alive so one-shot Pi processes finish the tool call. Shutdown waits intentionally
+  remain able to abandon those polls, so making every polling timer ref'd would change that contract.
 - A tool result reaches the model only through `content`. `details` and `structuredContent` go to the
   UI and nothing else, so anything the model must see is in `content`, and whatever goes there needs
   its own cap; the full payload belongs in `details`. Pi JSON mode can still exit zero after an

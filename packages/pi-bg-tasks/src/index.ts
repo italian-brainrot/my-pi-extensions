@@ -1124,6 +1124,24 @@ function processGroupExists(pid: number): boolean {
   }
 }
 
+/**
+ * Keep a one-shot Pi alive while a public tool call is waiting for a stop.
+ *
+ * The polling inside `stopLeftoverGroup` is deliberately unref'd: a shutdown that stops waiting
+ * must not be held open by an abandoned stop. The tool call itself still needs a ref'd handle,
+ * though. Once a background shell exits, its unref'd child handle and these polling timers are
+ * the only things left, and Node can exit with the tool result still pending. The interval is
+ * cleared as soon as the operation returns, so a finished call does not keep the process open.
+ */
+async function withEventLoopKeepAlive<T>(operation: () => Promise<T>): Promise<T> {
+  const keepAlive = setInterval(() => {}, 1000);
+  try {
+    return await operation();
+  } finally {
+    clearInterval(keepAlive);
+  }
+}
+
 /** A timer that never holds the event loop: stopping must not be why a process stays alive. */
 function unrefDelay(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -1952,7 +1970,7 @@ async function runWithTimeout(
     // The leader's death ends the run, but a kill that was asked for is not over: if the leader died on
     // the SIGTERM while something it started in the same process group ignores it, that is still the
     // abort's to stop.
-    if (job.killRequested) await stopLeftoverGroup(job);
+    if (job.killRequested) await withEventLoopKeepAlive(() => stopLeftoverGroup(job));
 
     return finishedResult(job, signal?.aborted === true);
   } finally {
@@ -2229,7 +2247,7 @@ function registerBgStop(pi: ExtensionAPI): void {
       if (job.status !== "running") {
         // The task is finished, but a shell that forked a worker and exited leaves that worker in the
         // task's own process group, and stopping what the task started is what was asked for.
-        const stoppedGroup = await stopLeftoverGroup(job);
+        const stoppedGroup = await withEventLoopKeepAlive(() => stopLeftoverGroup(job));
 
         // A finished command's log is deleted unless its output was truncated, so only
         // point at the file when it is still there.
@@ -2250,7 +2268,7 @@ function registerBgStop(pi: ExtensionAPI): void {
 
       // The wait is over when the leader is reaped, but the stop is not: a leader that dies on the first
       // SIGTERM while a worker it started ignores it leaves that worker in the group the leader led.
-      const stoppedGroup = await stopJobAndWait(job);
+      const stoppedGroup = await withEventLoopKeepAlive(() => stopJobAndWait(job));
 
       return {
         content: [

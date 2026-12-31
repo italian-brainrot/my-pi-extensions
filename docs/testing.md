@@ -212,7 +212,10 @@ per-component costs, and that context size is the largest single response rather
   call never holds the process open. A worker can still sit until a killed command actually exits. A
   stop has two grace windows when the task's shell dies while something in its process group ignores
   SIGTERM, so a shutdown assertion on that shape budgets for two, and a test that asserts a stop is
-  _fast_ must use a task whose whole group dies on the first signal.
+  _fast_ must use a task whose whole group dies on the first signal. Leftover-group polling stays
+  unref'd for shutdown waits that may be abandoned; public `bg_stop` and the abort path in
+  `runWithTimeout` instead hold a scoped, ref'd keep-alive while their tool call is pending.
+  `print-mode.test.ts` covers a one-shot process with no other ref'd handles left.
 - **Marker sleeps must be unique across test files.** A `pi-bg-tasks` test that wants to see the
   processes a task left behind scans `/proc` for a distinctive command line (`^sleep 143$`), because a
   finished task's result carries neither pid nor group id. The scan is process-global and Vitest runs
