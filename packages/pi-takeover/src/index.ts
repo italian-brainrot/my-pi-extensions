@@ -242,7 +242,7 @@ interface TakeoverEntry {
  * Lineage is not kept here either: it is read from the session's own entries, so it survives everything
  * — a reload, a session replacement, and a resume in a later process.
  */
-let applying = false;
+let applying: symbol | undefined;
 let api: ExtensionAPI | undefined;
 
 /** The confirmation a running `applyTakeover` is waiting on, so its own session can dismiss it. */
@@ -775,9 +775,10 @@ async function askBeforeReplacing(
  * Nothing in here may leave a handoff in no place at all. It is claimed out of the queue only when the
  * replacement is about to be attempted, so a session that quits, is resumed, or has its queue taken over
  * during the confirmation still has its prompt on disk — and the reason the confirmation is worth
- * answering at all is that it is asked before that claim. `applying` covers the whole of this function,
- * including the question, so the only way a second takeover can be asked for during it is to be told to
- * ask again later; a queue entry addressed to a session that is on its way out helps nobody.
+ * answering at all is that it is asked before that claim. `applying` covers the replacement itself,
+ * including the question, so a second takeover in the session being replaced is refused. In one-shot
+ * modes the replacement's own run is awaited; once that run starts, the guard is released because the
+ * incoming session is a different session and may need to apply its own handoff when it settles.
  */
 async function applyTakeover(ctx: ExtensionCommandContext, options: { freshChain: boolean }): Promise<void> {
   if (applying) {
@@ -785,7 +786,8 @@ async function applyTakeover(ctx: ExtensionCommandContext, options: { freshChain
     return;
   }
 
-  applying = true;
+  const applyToken = Symbol("pi-takeover-apply");
+  applying = applyToken;
   try {
     const handoff = ownedHandoff(ctx);
     if (!handoff) return;
@@ -893,6 +895,10 @@ async function applyTakeover(ctx: ExtensionCommandContext, options: { freshChain
           if (next.mode === "tui" || next.mode === "rpc") {
             void started.catch((error: unknown) => notify(next, `Takeover prompt failed: ${errorMessage(error)}`, "error"));
           } else {
+            // `started` stays pending for the whole incoming run in print/JSON mode. Do not keep the
+            // outgoing apply's guard set while that run can settle and request another takeover.
+            // The token check also prevents this outer apply from clearing a newer nested apply.
+            if (applying === applyToken) applying = undefined;
             await started;
           }
         },
@@ -929,7 +935,7 @@ async function applyTakeover(ctx: ExtensionCommandContext, options: { freshChain
       }
     }
   } finally {
-    applying = false;
+    if (applying === applyToken) applying = undefined;
   }
 }
 

@@ -134,6 +134,8 @@ State: `<agent-dir>/takeover/` — `pending.json` (the queue, and the session it
 
 - In `--mode json` and `--print` the handoff prompt is awaited, because that process would otherwise
   exit with the new run mid-flight. In the interactive and rpc modes the new run simply continues.
+  Consecutive handoffs work in one-shot mode too: the apply guard is released when the replacement
+  starts, so the incoming session can request another takeover while the outer process awaits its run.
 - Sessions started with `--no-session` are in memory: the handoff still works, there is just nothing
   to go back to afterwards.
 - The queue holds one handoff, and it names the session that queued it. A second Pi process sharing this

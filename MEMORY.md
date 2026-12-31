@@ -20,6 +20,10 @@ read the pinned source again before relying on it.
   only `/reload` re-runs the factories. Module state is per-process, not per-session: anything that must
   survive a reload, or be scoped to one session, goes on disk (`<agent-dir>/<package>/`) or into a
   session custom entry.
+- In one-shot print/JSON mode, a takeover apply awaits the replacement run. Release its guard when that
+  run starts; otherwise the incoming session's next handoff is refused and then discarded on `quit`.
+  The apply token prevents an outer apply from clearing a newer nested apply. `print-chain.test.ts`
+  covers consecutive handoffs, including the subagent invocation shape.
 - Pi never loads the copies of `typebox` and `@earendil-works/*` that sit in a package's own
   `node_modules`: `getAliases` in `pi-coding-agent/dist/core/extensions/loader.js` rewrites those specifiers
   (and the legacy `@mariozechner/*` ones) to paths resolved out of Pi's tree, and Pi pins them exactly. So

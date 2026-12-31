@@ -76,6 +76,10 @@ given the `subagent` tool, so delegation cannot cascade and a runaway tree is im
 
 Read at startup, so changes need a restart rather than `/reload`.
 
+A subagent can use `takeover`. In the nested JSON/print process the chain continues through replacement
+sessions, and the parent receives the final session's answer rather than an intermediate “handoff queued”
+message.
+
 ### Cost reporting
 
 The subagent's model calls happen in another process, which Pi cannot see. On Pi 1.12+, the extension
