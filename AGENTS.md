@@ -21,7 +21,7 @@ A bash tool replacement which introduces background tasks and explicit control o
 
 ### pi-subagent
 
-Subagent tool which uses the same model as current session. Currenly disabled in pi because there is not enough memory for KV cache from another concurrent conversation.
+Subagent tool which uses the same model as current session.
 
 ### pi-memory
 
