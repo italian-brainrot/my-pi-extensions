@@ -58,7 +58,8 @@ pi -e ./packages/pi-subagent/src/index.ts
 ```
 
 In the terminal UI the result collapses to the last few steps of the subagent's work; expand it for
-the full transcript and per-component costs.
+the full transcript and per-component costs. Subagent calls use sequential execution, so calls in the
+same batch run one at a time in call order.
 
 ### Nesting
 
@@ -81,8 +82,8 @@ tool result's `usage` as a fallback. Totals include summed input, output, cache 
 reasoning/image-output splits, and cost, with context size taken from the largest single subagent
 response rather than the sum. Provider-reported cost metadata is preserved when it is available.
 
-Model-facing output is capped at 64,000 characters, with a truncation notice; the complete transcript
-and output remain available in the tool result's `details` for the UI.
+The complete model-facing output is returned without a character cap; the full transcript also remains
+available in the tool result's `details` for the UI.
 
 ### Failure cases
 
@@ -94,8 +95,7 @@ and output remain available in the tool result's `details` for the UI.
 | Subagent reported an error stop      | `Subagent error: <message>`                                                                                                          |
 | You cancelled the tool call          | The nested process (and its process group on POSIX) is sent SIGTERM, then SIGKILL after the grace period; the result says `aborted`. |
 | Nested process was signal-killed     | Reported as a failure, even if the JSON-mode process exit code is zero.                                                              |
-| Subagent hit its output length limit | The answer is returned with a note that it may be cut off.                                                                           |
-| Answer exceeds the output cap        | The model receives a bounded answer with a truncation notice; `details` keeps the full transcript.                                   |
+| Subagent hit its output length limit | The answer is returned in full with a note that it may be cut off.                                                                   |
 
 ## Development
 

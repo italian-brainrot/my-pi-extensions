@@ -33,9 +33,6 @@ const MAX_DEPTH = readNonNegativeInt(process.env.PI_SUBAGENT_MAX_DEPTH, 1);
 
 /** Subagent stderr is a diagnostic, so keep only its tail. */
 const MAX_STDERR_CHARS = 64_000;
-/** The model-facing result is bounded too; the complete transcript stays in details. */
-const MAX_MODEL_OUTPUT_CHARS = 64_000;
-const OUTPUT_TRUNCATION_NOTICE = "\n\n[subagent output truncated; full transcript is in the tool details]";
 
 function readNonNegativeInt(value: string | undefined, fallback: number): number {
   const text = value?.trim() ?? "";
@@ -102,21 +99,6 @@ type DisplayItem = { type: "text"; text: string } | { type: "toolCall"; name: st
 
 function asString(value: unknown, fallback = ""): string {
   return typeof value === "string" ? value : fallback;
-}
-
-function capModelOutput(text: string, suffix = ""): string {
-  // Keep a provider warning such as the length-limit hint after the truncation notice.
-  const keptSuffix = suffix.slice(0, MAX_MODEL_OUTPUT_CHARS);
-  const textLimit = MAX_MODEL_OUTPUT_CHARS - keptSuffix.length;
-  if (text.length <= textLimit) return `${text}${keptSuffix}`;
-
-  const notice = OUTPUT_TRUNCATION_NOTICE.slice(0, textLimit);
-  let end = Math.max(0, textLimit - notice.length);
-  // Keep a surrogate pair together when the cap lands between its two code units.
-  if (end > 0 && end < text.length && /[\uD800-\uDBFF]/.test(text.charAt(end - 1)) && /[\uDC00-\uDFFF]/.test(text.charAt(end))) {
-    end--;
-  }
-  return `${text.slice(0, end)}${notice}${keptSuffix}`;
 }
 
 function toFiniteNumber(value: unknown, fallback = 0): number {
@@ -913,6 +895,10 @@ export default function (pi: ExtensionAPI) {
     label: "Subagent",
     description: "Run a subagent with the same model and tools as the current session. " + "Returns the subagent's response.",
 
+    // Pi otherwise executes calls in a batch in parallel. Subagents must finish
+    // one at a time, in call order, before the next one starts.
+    executionMode: "sequential",
+
     parameters: SubagentParams,
 
     async execute(_toolCallId, params, signal, _onUpdate, ctx) {
@@ -940,7 +926,7 @@ export default function (pi: ExtensionAPI) {
           content: [
             {
               type: "text",
-              text: capModelOutput(`Subagent failed: ${message}`),
+              text: `Subagent failed: ${message}`,
             },
           ],
           details: {
@@ -995,7 +981,7 @@ export default function (pi: ExtensionAPI) {
           content: [
             {
               type: "text",
-              text: capModelOutput(`Subagent ${failureLabel}: ${errorText}`),
+              text: `Subagent ${failureLabel}: ${errorText}`,
             },
           ],
           details,
@@ -1011,7 +997,7 @@ export default function (pi: ExtensionAPI) {
         content: [
           {
             type: "text",
-            text: capModelOutput(finalOutput || "(no output)", lengthHint),
+            text: `${finalOutput || "(no output)"}${lengthHint}`,
           },
         ],
         details,

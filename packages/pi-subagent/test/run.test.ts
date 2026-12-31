@@ -357,22 +357,20 @@ describe("running a subagent", () => {
     expect(text(result)).toContain("TAILMARKER");
   });
 
-  it("caps model-facing output while retaining the full transcript in details", async () => {
+  it("returns model-facing output without a character cap", async () => {
     const answer = "x".repeat(70_000);
     const { result } = await runStub("work", { FAKE_PI_ANSWER: answer });
 
-    expect(text(result).length).toBeLessThanOrEqual(64_000);
-    expect(text(result)).toContain("truncated");
+    expect(text(result)).toBe(answer);
     expect(result.details.messages.at(-1).content[0].text).toBe(answer);
   });
 
-  it("keeps the length-limit warning when a long answer is capped", async () => {
+  it("keeps the length-limit warning without truncating a long answer", async () => {
     const answer = "x".repeat(70_000);
     const turns = JSON.stringify([{ text: answer, stopReason: "length" }]);
     const { result } = await runStub("work", { FAKE_PI_TURNS: turns });
 
-    expect(text(result).length).toBeLessThanOrEqual(64_000);
-    expect(text(result)).toContain("truncated");
+    expect(text(result)).toBe(`${answer}\n\n[subagent stopped at its output length limit; the answer may be cut off]`);
     expect(text(result)).toContain("stopped at its output length limit");
   });
 

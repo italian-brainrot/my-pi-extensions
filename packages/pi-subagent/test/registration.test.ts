@@ -25,6 +25,7 @@ describe("registration", () => {
     expect(typeof tool.renderCall).toBe("function");
     expect(typeof tool.renderResult).toBe("function");
     expect(tool.description).toContain("subagent");
+    expect(tool.executionMode).toBe("sequential");
   });
 
   it("does not hand the tool to a subagent, so delegation does not cascade", async () => {
