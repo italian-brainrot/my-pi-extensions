@@ -28,6 +28,15 @@ function modelResult(result: any) {
   return JSON.parse(result.content[0].text);
 }
 
+const uiTheme = {
+  fg: (_token: string, text: string) => text,
+  bold: (text: string) => text,
+} as any;
+
+function rendered(component: any): string {
+  return component.render(1000).join("\n");
+}
+
 function savedEntry(todos: unknown, customType = TODO_ENTRY_TYPE) {
   return { type: "custom", customType, data: { todos } };
 }
@@ -70,6 +79,95 @@ describe("registration", () => {
     ]);
     expect(TODO_GUIDELINE.length).toBeLessThan(200);
     expect((tool.parameters as any).properties.todos.maxItems).toBe(MAX_TODOS);
+    expect(typeof tool.renderCall).toBe("function");
+    expect(typeof tool.renderResult).toBe("function");
+  });
+});
+
+describe("Pi UI rendering", () => {
+  it("renders a concise call instead of the JSON arguments", async () => {
+    const current = await load();
+    const tool = current.tools.get("todo")!;
+    const component = tool.renderCall!(
+      {
+        action: "write",
+        todos: [
+          { id: "1", content: "Inspect the code" },
+          { id: "2", content: "Run the tests" },
+        ],
+      },
+      uiTheme,
+      {} as any,
+    );
+
+    const text = rendered(component);
+    expect(text).toContain("todo write (2)");
+    expect(text).not.toContain('"action"');
+    expect(text).not.toContain('"todos"');
+  });
+
+  it("renders the result as tasks with their status and priority", async () => {
+    const current = await load();
+    const tool = current.tools.get("todo")!;
+    const result = await current.callTool("todo", {
+      action: "write",
+      todos: [
+        { id: "1", content: "Inspect the code", status: "in_progress", priority: "high" },
+        { id: "2", content: "Run the tests", status: "completed" },
+      ],
+    });
+    const component = tool.renderResult!(result, { expanded: false, isPartial: false }, uiTheme, { isError: false } as any);
+
+    const text = rendered(component);
+    expect(text).toContain("Inspect the code");
+    expect(text).toContain("in_progress");
+    expect(text).toContain("high");
+    expect(text).toContain("Run the tests");
+    expect(text).toContain("completed");
+    expect(text).toContain("medium");
+    expect(text).toContain("✓");
+    expect(text).not.toContain('"verb"');
+    expect(text).not.toContain('"todos"');
+  });
+
+  it("collapses long lists and reveals every task when expanded", async () => {
+    const current = await load();
+    const tool = current.tools.get("todo")!;
+    const result = await current.callTool("todo", {
+      action: "write",
+      todos: Array.from({ length: 6 }, (_, index) => ({ id: String(index + 1), content: `Task ${index + 1}` })),
+    });
+
+    const collapsed = rendered(tool.renderResult!(result, { expanded: false, isPartial: false }, uiTheme, { isError: false } as any));
+    const expanded = rendered(tool.renderResult!(result, { expanded: true, isPartial: false }, uiTheme, { isError: false } as any));
+
+    expect(collapsed).toContain("... 1 more");
+    expect(collapsed).not.toContain("Task 6");
+    expect(expanded).toContain("Task 6");
+  });
+
+  it("shows an empty state and can recover list data without details", async () => {
+    const current = await load();
+    const tool = current.tools.get("todo")!;
+    const empty = await current.callTool("todo", { action: "read" });
+    const emptyText = rendered(tool.renderResult!(empty, { expanded: false, isPartial: false }, uiTheme, { isError: false } as any));
+    expect(emptyText).toContain("No todos");
+    expect(emptyText).not.toContain('"verb"');
+
+    const legacy = {
+      content: [
+        {
+          type: "text",
+          text: JSON.stringify({ verb: "Retrieved", todos: [{ id: "old", content: "Old session task" }], total_count: 1 }),
+        },
+      ],
+    };
+    const legacyText = rendered(
+      tool.renderResult!(legacy as any, { expanded: false, isPartial: false }, uiTheme, { isError: false } as any),
+    );
+    expect(legacyText).toContain("Old session task");
+    expect(legacyText).toContain("pending");
+    expect(legacyText).not.toContain('"todos"');
   });
 });
 

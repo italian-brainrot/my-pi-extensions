@@ -6,7 +6,8 @@
  * list. Tool results carry the list back to the model.
  */
 
-import type { ExtensionAPI, ExtensionToolContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, ExtensionToolContext, Theme } from "@earendil-works/pi-coding-agent";
+import { Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 export const TODO_ENTRY_TYPE = "pi-todo";
@@ -63,6 +64,68 @@ interface TodoDetails {
 
 const STATUSES = new Set<TodoStatus>(["pending", "in_progress", "completed", "cancelled"]);
 const PRIORITIES = new Set<TodoPriority>(["low", "medium", "high"]);
+
+const STATUS_ICONS: Record<TodoStatus, string> = {
+  pending: "○",
+  in_progress: "◐",
+  completed: "✓",
+  cancelled: "✕",
+};
+
+const STATUS_COLORS: Record<TodoStatus, "toolOutput" | "warning" | "success" | "error"> = {
+  pending: "toolOutput",
+  in_progress: "warning",
+  completed: "success",
+  cancelled: "error",
+};
+
+/**
+ * Renderers can see partially streamed arguments and old session data. Keep presentation
+ * total: malformed items are omitted instead of making Pi fall back to its JSON renderer.
+ */
+function displayTodos(value: unknown): Todo[] {
+  if (!Array.isArray(value)) return [];
+
+  return value.flatMap((item, index) => {
+    if (!item || typeof item !== "object") return [];
+    const input = item as Record<string, unknown>;
+    if (typeof input.content !== "string" || input.content.length === 0) return [];
+
+    const status = typeof input.status === "string" && STATUSES.has(input.status as TodoStatus) ? (input.status as TodoStatus) : "pending";
+    const priority =
+      typeof input.priority === "string" && PRIORITIES.has(input.priority as TodoPriority) ? (input.priority as TodoPriority) : "medium";
+
+    return [
+      {
+        id: typeof input.id === "string" && input.id.length > 0 ? input.id : String(index + 1),
+        content: input.content,
+        status,
+        priority,
+      },
+    ];
+  });
+}
+
+function formatTodoList(todos: Todo[], theme: Theme, expanded: boolean): string {
+  if (todos.length === 0) return theme.fg("muted", "No todos");
+
+  const completed = todos.filter((todo) => todo.status === "completed").length;
+  const display = expanded ? todos : todos.slice(0, 5);
+  let text = theme.fg("muted", `${completed}/${todos.length} completed`);
+
+  for (const todo of display) {
+    const marker = theme.fg(STATUS_COLORS[todo.status], STATUS_ICONS[todo.status]);
+    const id = theme.fg("accent", `#${todo.id}`);
+    const content = theme.fg(todo.status === "completed" || todo.status === "cancelled" ? "dim" : "toolOutput", todo.content);
+    const metadata = theme.fg("dim", `[${todo.status}; ${todo.priority}]`);
+    text += `\n${marker} ${id} ${content} ${metadata}`;
+  }
+
+  if (!expanded && display.length < todos.length) {
+    text += `\n${theme.fg("dim", `... ${todos.length - display.length} more`)}`;
+  }
+  return text;
+}
 
 /** Validate and apply defaults. Pi validates normal calls against the schema; this also protects direct calls. */
 function normalizeTodos(value: unknown): Todo[] {
@@ -128,6 +191,55 @@ export default function (pi: ExtensionAPI): void {
     promptGuidelines: [TODO_GUIDELINE],
     parameters: TodoArgs,
     executionMode: "sequential",
+
+    // Keep the call row compact. The result renderer owns the list so a write does not
+    // display the same tasks twice.
+    renderCall(args, theme) {
+      const action = args?.action;
+      const rawTodos = (args as { todos?: unknown } | undefined)?.todos;
+      const actionLabel = action === "read" || action === "write" ? ` ${action}` : "";
+      const count = action === "write" && Array.isArray(rawTodos) ? ` (${rawTodos.length})` : "";
+      const suffix = `${actionLabel}${count}`;
+      const text = theme.fg("toolTitle", theme.bold("todo")) + (suffix ? theme.fg("dim", suffix) : "");
+      return new Text(text, 0, 0);
+    },
+
+    renderResult(result, options, theme, context) {
+      const expanded = options?.expanded ?? false;
+      const content = Array.isArray(result.content) ? result.content : [];
+      const output = content
+        .filter((part) => part.type === "text")
+        .map((part) => (part.type === "text" ? part.text : ""))
+        .join("\n")
+        .trim();
+      const details = result.details as (Partial<TodoDetails> & { error?: string }) | undefined;
+
+      if (context?.isError || result.isError || details?.error) {
+        return new Text(theme.fg("error", details?.error || output || "Todo operation failed"), 0, 0);
+      }
+
+      let todos = details && Array.isArray(details.todos) ? displayTodos(details.todos) : undefined;
+
+      // Details are present on current results. Parsing the text fallback also keeps
+      // results from older sessions useful without ever showing their JSON to the user.
+      if (!todos) {
+        for (const part of content) {
+          if (part.type !== "text" || !part.text) continue;
+          try {
+            const parsed = JSON.parse(part.text) as { todos?: unknown } | null;
+            if (Array.isArray(parsed?.todos)) {
+              todos = displayTodos(parsed.todos);
+              break;
+            }
+          } catch {
+            // Plain text results are handled by the fallback below.
+          }
+        }
+      }
+
+      if (todos) return new Text(formatTodoList(todos, theme, expanded), 0, 0);
+      return new Text(output ? theme.fg("toolOutput", output) : theme.fg("muted", "No todos"), 0, 0);
+    },
 
     async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
       const { action, todos } = params as { action: "read" | "write"; todos?: unknown };

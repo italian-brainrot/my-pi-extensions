@@ -46,8 +46,11 @@ The model can call the tool directly:
 - IDs must be non-empty and unique within a list. A list can contain at most 100 items.
 
 Results contain JSON with `verb`, `todos`, and `total_count`; the same data is available in the tool
-result's `details` for UI or programmatic callers. The prompt guideline says to create the list when
-the steps are known, update it after each step, and keep exactly one item `in_progress`.
+result's `details` for programmatic callers. In Pi's TUI, the call is shown as a concise `todo` action
+and the result is rendered as a checklist with IDs, statuses, and priorities. Long lists show the first
+five tasks until the tool output is expanded. The model still receives the JSON result. The prompt
+guideline says to create the list when the steps are known, update it after each step, and keep exactly
+one item `in_progress`.
 
 The list belongs to the current session branch. It is saved in a Pi custom session entry, not sent as
 an extra prompt or user message, and is recovered from that entry after an extension reload or session
