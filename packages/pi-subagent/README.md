@@ -60,7 +60,8 @@ pi -e ./packages/pi-subagent/src/index.ts
     <the subagent's answer>
 ```
 
-In the terminal UI the result collapses to the last few steps of the subagent's work; expand it for
+In the terminal UI the subagent's messages and tool calls appear as partial tool results while the
+nested process is running. The result then collapses to the last few steps of its work; expand it for
 the full transcript and per-component costs. Subagent calls use sequential execution, so calls in the
 same batch run one at a time in call order.
 

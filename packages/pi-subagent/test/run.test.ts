@@ -29,7 +29,7 @@ interface StubRun {
 async function runStub(
   prompt: string,
   stubEnv: Record<string, string | undefined>,
-  options: { signal?: AbortSignal; context?: Record<string, unknown>; extension?: LoadedExtension } = {},
+  options: { signal?: AbortSignal; context?: Record<string, unknown>; extension?: LoadedExtension; onUpdate?: (partial: any) => void } = {},
 ): Promise<StubRun> {
   const records = makeTempDir("fake-pi-records-");
   try {
@@ -61,6 +61,40 @@ describe("running a subagent", () => {
     expect(result.details.stopReason).toBe("stop");
     expect(result.details.exitCode).toBe(0);
     expect(result.details.model).toBe("fake/model");
+  });
+
+  it("streams partial results as the nested messages arrive", async () => {
+    const updates: any[] = [];
+    const turns = JSON.stringify([
+      { text: "checking", toolCall: "read", usage: { input: 10, output: 2, totalTokens: 12 } },
+      { text: "done", usage: { input: 20, output: 3, totalTokens: 23 } },
+    ]);
+
+    const { result } = await runStub(
+      "work",
+      { FAKE_PI_TURNS: turns, FAKE_PI_EVENT_DELAY_MS: "25" },
+      { onUpdate: (partial) => updates.push(partial) },
+    );
+
+    expect(updates.length).toBeGreaterThanOrEqual(5);
+    expect(updates[0].details).toMatchObject({ status: "running", exitCode: null, messages: [] });
+
+    const toolCallUpdate = updates.find((update) =>
+      update.details.messages.some(
+        (message: any) =>
+          message.role === "assistant" && message.content.some((part: any) => part.type === "toolCall" && part.name === "read"),
+      ),
+    );
+    expect(toolCallUpdate).toBeDefined();
+    expect(toolCallUpdate.details.status).toBe("running");
+    expect(toolCallUpdate.details.exitCode).toBeNull();
+
+    // Each callback gets a snapshot, rather than a live array that later events mutate.
+    expect(updates[0].details.messages).toHaveLength(0);
+    expect(toolCallUpdate.details.messages).toHaveLength(2);
+    expect(result.details.messages).toHaveLength(4);
+    expect(result.details.status).toBeUndefined();
+    expect(result.details.exitCode).toBe(0);
   });
 
   it("hands the prefixed prompt to the nested pi with the session's model and thinking level", async () => {

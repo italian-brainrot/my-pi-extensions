@@ -28,6 +28,35 @@ describe("registration", () => {
     expect(tool.executionMode).toBe("sequential");
   });
 
+  it("renders partial results as running and includes their tool calls", () => {
+    const tool = ext.tools.get("subagent")!;
+    const component = tool.renderResult!(
+      {
+        content: [{ type: "text", text: "Subagent is running..." }],
+        details: {
+          prompt: "work",
+          exitCode: null,
+          status: "running",
+          messages: [
+            {
+              role: "assistant",
+              content: [{ type: "toolCall", name: "bash", arguments: { command: "pwd" } }],
+            },
+          ],
+          stderr: "",
+          usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, contextTokens: 0, turns: 0 },
+        },
+      },
+      { expanded: false, isPartial: true },
+      { fg: (_token: string, text: string) => text, bold: (text: string) => text } as any,
+      {} as any,
+    ) as any;
+
+    expect(component.text).toContain("[running]");
+    expect(component.text).toContain("$ pwd");
+    expect(component.text).not.toContain("✓");
+  });
+
   it("does not hand the tool to a subagent, so delegation does not cascade", async () => {
     // The depth guard is read at module load, so each env variant needs its own module instance.
     vi.resetModules();

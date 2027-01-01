@@ -5,6 +5,9 @@
  * The prompt is piped to the nested `pi` on stdin, and the nested run reports no
  * `subagent` tool of its own, so delegation does not cascade.
  *
+ * Nested `message_end` events are forwarded as partial tool results, so the Pi UI
+ * can show the subagent's progress while it runs.
+ *
  * The subagent's token use and cost are recorded with `pi.appendUsage` on Pi 1.12+,
  * with the tool result's `usage` as a fallback for older hosts, so session totals
  * and the cost breakdown include what the subagent spent exactly once.
@@ -15,7 +18,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { StringDecoder } from "node:string_decoder";
-import type { ThinkingLevel } from "@earendil-works/pi-agent-core";
+import type { AgentToolUpdateCallback, ThinkingLevel } from "@earendil-works/pi-agent-core";
 import type { Message, Usage } from "@earendil-works/pi-ai";
 import { type ExtensionAPI, getMarkdownTheme, type UsageRecord } from "@earendil-works/pi-coding-agent";
 import { Container, Markdown, Spacer, Text } from "@earendil-works/pi-tui";
@@ -70,7 +73,8 @@ const costAggregations = new WeakMap<UsageStats, CostAggregation>();
 
 interface SubagentDetails {
   prompt: string;
-  exitCode: number;
+  /** Null only in a partial result while the nested process is still running. */
+  exitCode: number | null;
   messages: Message[];
   stderr: string;
   usage: UsageStats;
@@ -78,6 +82,8 @@ interface SubagentDetails {
   stopReason?: string;
   errorMessage?: string;
   signal?: NodeJS.Signals | null;
+  /** Lets renderers also recognize a partial result outside the live TUI. */
+  status?: "running";
 }
 
 interface ModelUsage {
@@ -96,6 +102,23 @@ interface RunResult {
   stopReason?: string;
   errorMessage?: string;
   signal?: NodeJS.Signals | null;
+}
+
+function makeSubagentDetails(prompt: string, result: RunResult, running = false): SubagentDetails {
+  return {
+    prompt,
+    exitCode: running ? null : result.exitCode,
+    // A partial result is a snapshot. Later events append to the live arrays and
+    // mutate usage, so do not let an earlier UI update change retroactively.
+    messages: [...result.messages],
+    stderr: result.stderr,
+    usage: { ...result.usage, costParts: { ...result.usage.costParts } },
+    model: result.model,
+    stopReason: result.stopReason,
+    errorMessage: result.errorMessage,
+    signal: result.signal,
+    ...(running ? { status: "running" as const } : {}),
+  };
 }
 
 type DisplayItem = { type: "text"; text: string } | { type: "toolCall"; name: string; args: Record<string, any> };
@@ -624,6 +647,7 @@ async function runSubagent(
   thinkingLevel: ThinkingLevel | undefined,
   prompt: string,
   signal: AbortSignal | undefined,
+  onUpdate: AgentToolUpdateCallback<SubagentDetails> | undefined,
 ): Promise<RunResult> {
   const args: string[] = [...inheritedCliArgs(), "--mode", "json", "-p"];
 
@@ -646,6 +670,16 @@ async function runSubagent(
     currentResult.errorMessage = "Subagent was aborted before it started";
     return currentResult;
   }
+
+  const emitUpdate = () => {
+    onUpdate?.({
+      content: [{ type: "text", text: getFinalOutput(currentResult.messages) || "Subagent is running..." }],
+      details: makeSubagentDetails(prompt, currentResult, true),
+    });
+  };
+
+  // Show the row immediately, even while the nested process is starting.
+  emitUpdate();
 
   let wasAborted = false;
   let stdinError: Error | undefined;
@@ -764,6 +798,10 @@ async function runSubagent(
             currentResult.errorMessage = undefined;
           }
         }
+
+        // The authoritative message is now available. Pi turns this partial
+        // result into a live tool-row update instead of waiting for `close`.
+        emitUpdate();
       }
     };
 
@@ -904,7 +942,7 @@ export default function (pi: ExtensionAPI) {
 
     parameters: SubagentParams,
 
-    async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+    async execute(_toolCallId, params, signal, onUpdate, ctx) {
       const prompt = asString(params.prompt);
       const model = ctx.model ? `${ctx.model.provider}/${ctx.model.id}` : undefined;
       const cwd = ctx.cwd || process.cwd();
@@ -921,7 +959,7 @@ export default function (pi: ExtensionAPI) {
       let result: RunResult;
 
       try {
-        result = await runSubagent(cwd, model, ctx.thinkingLevel, prompt, signal);
+        result = await runSubagent(cwd, model, ctx.thinkingLevel, prompt, signal, onUpdate);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
 
@@ -965,17 +1003,7 @@ export default function (pi: ExtensionAPI) {
       const failureLabel =
         result.stopReason === "error" || result.stopReason === "aborted" ? result.stopReason : `failed (exit code ${result.exitCode})`;
 
-      const details: SubagentDetails = {
-        prompt,
-        exitCode: result.exitCode,
-        messages: result.messages,
-        stderr: result.stderr,
-        usage: result.usage,
-        model: result.model,
-        stopReason: result.stopReason,
-        errorMessage: result.errorMessage,
-        signal: result.signal,
-      };
+      const details = makeSubagentDetails(prompt, result);
 
       if (isError) {
         const errorText = result.errorMessage || result.stderr.trim() || finalOutput || "(no output)";
@@ -1017,7 +1045,7 @@ export default function (pi: ExtensionAPI) {
       return new Text(text, 0, 0);
     },
 
-    renderResult(result, { expanded }, theme, _context) {
+    renderResult(result, { expanded, isPartial }, theme, _context) {
       const details = result.details as SubagentDetails | undefined;
 
       if (!details) {
@@ -1027,10 +1055,9 @@ export default function (pi: ExtensionAPI) {
       }
 
       const mdTheme = getMarkdownTheme();
-
-      const exitCode = toFiniteNumber(details.exitCode, 0);
-      const isError = isFailedResult(exitCode, details.stopReason);
-      const icon = isError ? theme.fg("error", "✗") : theme.fg("success", "✓");
+      const running = isPartial || details.status === "running";
+      const isError = !running && isFailedResult(toFiniteNumber(details.exitCode, 0), details.stopReason);
+      const icon = running ? theme.fg("warning", "⏳") : isError ? theme.fg("error", "✗") : theme.fg("success", "✓");
 
       const messages = Array.isArray(details.messages) ? details.messages : [];
       const displayItems = getDisplayItems(messages);
@@ -1040,7 +1067,7 @@ export default function (pi: ExtensionAPI) {
       const usageStr = formatUsageStats(usage, details.model);
 
       const promptText = asString(details.prompt);
-      const errorText = isError ? details.errorMessage || (details.stderr ?? "").trim() : "";
+      const errorText = !running && isError ? details.errorMessage || (details.stderr ?? "").trim() : "";
 
       const renderDisplayItems = (items: DisplayItem[], limit?: number) => {
         const toShow = limit ? items.slice(-limit) : items;
@@ -1069,7 +1096,9 @@ export default function (pi: ExtensionAPI) {
         const container = new Container();
 
         let header = `${icon} ${theme.fg("toolTitle", theme.bold("subagent"))}`;
-        if (isError && details.stopReason) {
+        if (running) {
+          header += ` ${theme.fg("warning", "[running]")}`;
+        } else if (isError && details.stopReason) {
           header += ` ${theme.fg("error", `[${details.stopReason}]`)}`;
         }
 
@@ -1092,7 +1121,7 @@ export default function (pi: ExtensionAPI) {
           if (finalOutput.trim()) {
             container.addChild(new Markdown(finalOutput.trim(), 0, 0, mdTheme));
           } else {
-            container.addChild(new Text(theme.fg("muted", "(no output)"), 0, 0));
+            container.addChild(new Text(theme.fg("muted", running ? "(running...)" : "(no output)"), 0, 0));
           }
         } else {
           for (const item of displayItems) {
@@ -1114,14 +1143,16 @@ export default function (pi: ExtensionAPI) {
 
       let text = `${icon} ${theme.fg("toolTitle", theme.bold("subagent"))}`;
 
-      if (isError && details.stopReason) {
+      if (running) {
+        text += ` ${theme.fg("warning", "[running]")}`;
+      } else if (isError && details.stopReason) {
         text += ` ${theme.fg("error", `[${details.stopReason}]`)}`;
       }
 
       if (errorText) {
         text += `\n${theme.fg("error", `Error: ${errorText}`)}`;
       } else if (displayItems.length === 0) {
-        text += `\n${theme.fg("muted", finalOutput.trim() || "(no output)")}`;
+        text += `\n${theme.fg("muted", finalOutput.trim() || (running ? "(running...)" : "(no output)"))}`;
       } else {
         text += `\n${renderDisplayItems(displayItems, COLLAPSED_ITEM_COUNT)}`;
 

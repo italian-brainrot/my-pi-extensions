@@ -105,6 +105,12 @@ describe("a subagent in a real Pi process", () => {
       expect(tool?.isError).toBe(false);
       expect(tool?.result?.content?.[0]?.text).toBe("child answer");
       expect(tool?.result?.usage).toBeUndefined();
+
+      const partialUpdates = events.filter((event) => event.type === "tool_execution_update" && event.toolName === "subagent");
+      expect(partialUpdates.length).toBeGreaterThan(0);
+      expect(partialUpdates.every((event) => event.partialResult?.details?.status === "running")).toBe(true);
+      expect(partialUpdates.at(-1)?.partialResult?.details?.messages?.at(-1)?.content?.[0]?.text).toBe("child answer");
+
       const usageEntries = events.filter((event) => event.type === "entry_appended" && event.entry?.type === "usage");
       expect(usageEntries).toHaveLength(1);
       expect(usageEntries[0]?.entry).toMatchObject({ kind: "subagent", provider: "fake", model: "fake" });

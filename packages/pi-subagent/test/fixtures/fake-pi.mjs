@@ -16,6 +16,7 @@ import { join } from "node:path";
 
 const dir = process.env.FAKE_PI_DIR || "";
 const sleepMs = Number(process.env.FAKE_PI_SLEEP_MS ?? 0);
+const eventDelayMs = Number(process.env.FAKE_PI_EVENT_DELAY_MS ?? 0);
 const ignoreSigterm = process.env.FAKE_PI_IGNORE_SIGTERM === "1";
 
 function record(name, payload) {
@@ -61,7 +62,7 @@ process.stdin.on("end", async () => {
     await new Promise((resolve) => setTimeout(resolve, sleepMs));
   }
 
-  const emit = (message) => {
+  const emit = async (message) => {
     const line = JSON.stringify({ type: "message_end", message });
     if (process.env.FAKE_PI_SPLIT === "1") {
       // Half a line, then the rest: the extension must reassemble the stream.
@@ -75,6 +76,9 @@ process.stdin.on("end", async () => {
       );
     }
     process.stdout.write(`${line}\n`);
+    if (eventDelayMs > 0) {
+      await new Promise((resolve) => setTimeout(resolve, eventDelayMs));
+    }
     return Promise.resolve();
   };
 
