@@ -7,14 +7,15 @@
  * command in the background immediately.
  *
  * Two extra tools:
- *   - bg_wait — wait for ANY running background task to finish (default 1 hour), then list every
- *     background task of this session: status, run time, output size, exit code, and log path
+ *   - bg_wait — wait for ANY running background task to finish (default 1 hour), then list the current
+ *     task snapshot: status, run time, output size, exit code, and log path. Finished tasks are reported once.
  *   - bg_stop — stop a background task by ID (SIGTERM, then SIGKILL)
  *
  * Behaviour worth knowing:
- *   - Background jobs are process-scoped, not session-scoped. Their pid and log
- *     path are recorded next to the log, so a reloaded session re-adopts jobs
- *     that are still alive and bg_stop / bg_wait keep working.
+ *   - Running background jobs are process-scoped, not session-scoped. Their pid and log path are
+ *     recorded next to the log, so a reloaded session re-adopts jobs that are still alive and bg_stop /
+ *     bg_wait keep working. Finished tasks are session-local: bg_wait reports each once, and session
+ *     boundaries discard finished history except for hidden process-group cleanup records.
  *   - Jobs are killed on real shutdown (reason "quit"), and so is anything a job left running in its
  *     own process group. Set PI_BG_TASKS_KEEP_RUNNING=0 to also kill them on /new, /resume, /fork and
  *     /reload (the previous behaviour).
@@ -35,7 +36,7 @@
  *     the other case, and it is reported as a finished command with its exit status.
  *   - Results carry `structuredContent` (as the built-in bash tool does) for programmatic callers
  *     such as codemode scripts: a finished command reports its output, a command moved to the
- *     background only its task text, and bg_wait every background task of the session.
+ *     background only its task text, and bg_wait the current task snapshot.
  */
 
 import { type ChildProcess, spawn } from "node:child_process";
@@ -151,13 +152,14 @@ const COUNT_SCAN_CAP_BYTES = 16 * 1024 * 1024;
 /** Commands are shown on one line in the task listing. */
 const LISTING_COMMAND_CHARS = 100;
 /**
- * Caps on the model-facing listing; `details.tasks` and `structuredContent.tasks` always carry every task.
+ * Caps on the model-facing listing; `details.tasks` and `structuredContent.tasks` always carry every task
+ * in the snapshot.
  *
  * Running tasks come first and get `LISTING_MAX_RUNNING_TASKS` rows — the newest ones, so a session that
- * started a hundred watchers still sees the hundred it last touched. Finished tasks are what the cap is really
- * for — they are the rows a session accumulates without bound — and they get `LISTING_MAX_FINISHED_TASKS`
- * rows, also the newest. The sentence under the table counts each kind it left out, so the cap can never be
- * described wrongly.
+ * started a hundred watchers still sees the hundred it last touched. Finished tasks in the snapshot get
+ * `LISTING_MAX_FINISHED_TASKS` rows, also the newest. A finished task is marked as reported after the
+ * snapshot is returned, so later calls do not accumulate finished history. The sentence under the table
+ * counts each kind it left out, so the cap can never be described wrongly.
  */
 const LISTING_MAX_RUNNING_TASKS = 100;
 const LISTING_MAX_FINISHED_TASKS = 30;
@@ -208,6 +210,8 @@ interface BgJob {
    * registry cap: the in-memory job is what carries that obligation. See `releaseJobRecord()`.
    */
   groupRecord?: boolean;
+  /** Hide this job from bg_wait: a consumed finished task or one discarded at a session boundary. */
+  hiddenFromListing?: boolean;
   /** Why a spawn that produced no process failed, as the `error` event said it. */
   startFailure?: string;
   proc?: ChildProcess;
@@ -1326,9 +1330,9 @@ function startAdoptedPoller(): void {
  * Take over the jobs left behind by a previous runtime, then prune.
  *
  * Two kinds of record are taken over. A command whose process is still alive becomes a running task of
- * this session. A task whose shell is gone but whose process group is not becomes a finished task whose
- * group this runtime now has to stop: its sidecar was kept for exactly that, and without the record the
- * worker a daemonised task forked would be nobody's after a reload.
+ * this session. A task whose shell is gone but whose process group is not becomes a hidden finished record
+ * whose group this runtime now has to stop: its sidecar was kept for exactly that, and without the record
+ * the worker a daemonised task forked would be nobody's after a reload.
  *
  * The order is the point. At session_start this runtime's registry is still empty, so a prune that
  * ran first would see a long-quiet command's files as belonging to nothing and sweep its sidecar;
@@ -1421,6 +1425,9 @@ function adoptJobs(): void {
         signal,
         finishedAt: typeof meta.finishedAt === "number" ? meta.finishedAt : undefined,
         backgrounded: meta.backgrounded === true,
+        // A sidecar left by another runtime is history, not a new session's task to list. Keep the
+        // record only for the live process group it names.
+        hiddenFromListing: true,
         // The obligation itself, and the reason this entry is not evictable under registry pressure.
         groupRecord: true,
       };
@@ -1724,10 +1731,10 @@ function taskInfo(job: BgJob): TaskInfo {
   };
 }
 
-/** Every background task this runtime knows about for the session, running ones first. */
+/** Background tasks not hidden from bg_wait, running ones first. */
 function backgroundTasks(): TaskInfo[] {
   return [...jobs.values()]
-    .filter((job) => job.backgrounded)
+    .filter((job) => job.backgrounded && !job.hiddenFromListing)
     .sort((a, b) => {
       const aRunning = a.status === "running";
       const bRunning = b.status === "running";
@@ -1789,11 +1796,10 @@ function taskListing(infos: TaskInfo[]): string[] {
 function taskSection(infos: TaskInfo[]): string[] {
   if (infos.length === 0) return [];
 
-  // `backgroundTasks()` puts the running ones first, so the two groups are contiguous. What the caps are for
-  // is the finished ones: they are what a long session piles up, and their rows are mostly history. Running
-  // tasks are what the model has to act on, so they get the whole listing up to a generous bound, and the
-  // sentence below counts each kind that was left out — a note about "older finished tasks" next to a table
-  // that dropped running ones is not just incomplete, it is wrong.
+  // `backgroundTasks()` puts the running ones first, so the two groups are contiguous. Running tasks are
+  // what the model has to act on, so they get a generous bound; finished tasks in this snapshot are consumed
+  // after the result and get a smaller bound. The sentence below counts each kind that was left out — a note
+  // about "older finished tasks" next to a table that dropped running ones is not just incomplete, it is wrong.
   const runningInfos = infos.filter((info) => info.status === "running");
   const finishedInfos = infos.filter((info) => info.status !== "running");
   // Of each kind the newest are kept, and the rows stay in chronological order, so what a cap drops is always
@@ -2084,7 +2090,7 @@ const BASH_PROMPT_GUIDELINES = [
   "Use timeout: 0 when a command is expected to run for a long time (dev servers, watchers, long builds).",
   "After starting a background command, do NOT wait on it — continue with other work.",
   "Read a task's output with the Read tool on the log file path returned in the result.",
-  "bg_stop kills a task; bg_wait waits for any task to finish and lists every background task with its status, run time, output size, and log path.",
+  "bg_stop kills a task; bg_wait waits for any task to finish and lists the current background tasks with their status, run time, output size, and log path. Finished tasks are listed once.",
   "You can inspect PI_* environment variables for current model and session details.",
 ];
 
@@ -2316,9 +2322,16 @@ function structuredTask(info: TaskInfo) {
   };
 }
 
-/** Every bg_wait answer: one line about the wait, then the whole task table. */
+/** Every bg_wait answer: one line about the wait, then the current task table. */
 function waitResult(summary: string, outcome: WaitOutcome, finished: string[], timeoutSec?: number, isError = false): BgResult {
   const infos = backgroundTasks();
+  // This result is the snapshot: mark every finished task it contains only after taking that
+  // snapshot, so this call still reports it while the next call does not list it again.
+  for (const info of infos) {
+    if (info.status === "running") continue;
+    const job = jobs.get(info.id);
+    if (job) job.hiddenFromListing = true;
+  }
   const running = infos.filter((info) => info.status === "running").map((info) => info.id);
   const timedOut = outcome === "timeout";
 
@@ -2346,8 +2359,9 @@ function registerBgWait(pi: ExtensionAPI): void {
     name: "bg_wait",
     label: "Background Task Wait",
     description:
-      "Wait for ANY running background task to finish (like bash `wait -n`), then list every background task of this " +
-      "session with its status, run time, output lines and characters, exit code, and log path. Has a timeout (default 1 hour).",
+      "Wait for ANY running background task to finish (like bash `wait -n`), then list the current background " +
+      "task snapshot with status, run time, output lines and characters, exit code, and log path. Finished tasks " +
+      "are listed once. Has a timeout (default 1 hour).",
     parameters: Type.Object({
       timeout: Type.Optional(Type.Number({ description: `Timeout in seconds (default: ${DEFAULT_BG_WAIT_TIMEOUT_SEC})` })),
     }),
@@ -2368,7 +2382,7 @@ function registerBgWait(pi: ExtensionAPI): void {
         };
       });
       const listen = (job: BgJob) => {
-        if (job.status === "running") announce(job);
+        if (job.status === "running" && !job.hiddenFromListing) announce(job);
       };
       for (const job of jobs.values()) {
         if (job.backgrounded) listen(job);
@@ -2391,7 +2405,9 @@ function registerBgWait(pi: ExtensionAPI): void {
         aborting.off();
       }
 
-      const finishedJobs = [...watched.values()].filter((job) => job.status !== "running");
+      // A concurrent wait may already have consumed this finished job while this call was pending.
+      // Only the wait that reports it in its snapshot announces it, so the ID is not repeated.
+      const finishedJobs = [...watched.values()].filter((job) => job.status !== "running" && !job.hiddenFromListing);
       const finished = finishedJobs.map((job) => job.id);
       const finishedNote =
         finishedJobs.length > 0
@@ -2452,16 +2468,47 @@ function keepOnSessionReplacement(): boolean {
   return process.env.PI_BG_TASKS_KEEP_RUNNING !== "0";
 }
 
+/**
+ * Finished tasks are session-local history. Forget them at a boundary, except when their process
+ * group still has to be stopped: keep that record in the registry, but hide it so it cannot reappear
+ * in the next session's bg_wait table. Also hide a running job whose process is already gone while
+ * its exit event is pending. Logs are left to the retention policy.
+ */
+function clearFinishedJobs(): void {
+  for (const [id, job] of [...jobs]) {
+    if (job.status === "running") {
+      // The process can be gone while its exit event is still queued. Hide it now, but leave the
+      // event to record the real exit status and any leftover group; a genuinely live job survives.
+      const exited = typeof job.proc?.exitCode === "number" || typeof job.proc?.signalCode === "string";
+      if (exited || job.pid === undefined || !isAlive(job.pid)) job.hiddenFromListing = true;
+      continue;
+    }
+
+    job.hiddenFromListing = true;
+    if (hasLeftoverGroup(job)) {
+      job.groupRecord = true;
+      writeMeta(job);
+      continue;
+    }
+
+    job.groupRecord = false;
+    unlinkQuietly(job.metaPath);
+    jobs.delete(id);
+  }
+}
+
 function registerLifecycle(pi: ExtensionAPI): void {
   pi.on("session_start", () => {
-    // A reload or session replacement drops module state; re-adopt live jobs so
-    // bg_stop and bg_wait can still reach them.
+    // A replacement can finish a job between the outgoing shutdown and this event. Discard all
+    // finished history before re-adopting live jobs; adopted finished sidecars are hidden too.
+    clearFinishedJobs();
     adoptJobs();
   });
 
   pi.on("session_shutdown", async (event) => {
     const killing = event.reason === "quit" || !keepOnSessionReplacement();
     if (killing) await killAllJobs();
+    clearFinishedJobs();
     if (adoptedTimer) {
       clearInterval(adoptedTimer);
       adoptedTimer = undefined;

@@ -1,11 +1,9 @@
 /**
  * What a replacement runtime inherits from the record of a task that left a process group behind.
  *
- * The record is kept while the group lives, and the runtime that takes it over reports the task as it
- * was: a finished task, never a running one, and never a *listed* one if the command finished in the
- * foreground — the README's rule that foreground output never reaches the `bg_wait` table survives the
- * handover through the `backgrounded` field of the record. What is inherited either way is the
- * obligation: the group has to be stopped, whether or not anything lists it.
+ * The record is kept while the group lives. The runtime that takes it over inherits a finished, hidden
+ * cleanup record, never a running or newly listed task. The `backgrounded` field still keeps foreground
+ * commands out of the table, and the group obligation is inherited either way so it can be stopped.
  */
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -82,7 +80,7 @@ afterAll(() => {
 });
 
 describe("the record a replacement runtime takes over", () => {
-  it("is listed as the finished task it was, and its group is stopped at shutdown", async () => {
+  it("is hidden as old finished history, and its group is stopped at shutdown", async () => {
     newAgentDir();
     const first = await startRuntime();
     const started = await first.callTool("bash", { command: `sleep ${BACKGROUND_MARKER} & echo started`, timeout: 0 });
@@ -99,14 +97,12 @@ describe("the record a replacement runtime takes over", () => {
     ext = await startRuntime();
     const wait = await ext.callTool("bg_wait", { timeout: 1 });
 
-    const [inherited] = tasks(wait).filter((task) => task.id === id);
-    expect(inherited, "a background task that outlived its runtime stays in the table").toBeTruthy();
-    expect(inherited.status, "taken over as finished, never as running").not.toBe("running");
-    expect(inherited.status).toBe("completed");
-    expect(inherited.exit_code).toBe(0);
-    expect(inherited.adopted).toBe(true);
+    expect(
+      tasks(wait).filter((task) => task.id === id),
+      "a finished task from the previous session is not listed again",
+    ).toHaveLength(0);
     expect(wait.structuredContent.running, "and it is not a running task").toEqual([]);
-    expect(wait.content.map((part: any) => part.text).join("")).toContain(id);
+    expect(wait.content.map((part: any) => part.text).join("")).not.toContain(id);
 
     // The shutdown is asked for here so the assertion below is about the group, not about teardown;
     // afterEach asks again, which is a no-op.

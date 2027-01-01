@@ -8,7 +8,7 @@ instead of failing them**, plus two tools for working with those background jobs
 | Tool                               | What it does                                                                                                                                                                                                                                    |
 | ---------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `bash` (replaces the built-in one) | Runs a command. Adds `timeout` (seconds, default 60) and `blocking`. When the timeout expires the command keeps running in the background and the tool returns its task ID and log path. `timeout: 0` starts it in the background immediately.  |
-| `bg_wait`                          | Wait for **any** running background task to finish (like `wait -n`), then list every background task of the session with its status, run time, output size, exit code, and log path. Default timeout 3600s.                                     |
+| `bg_wait`                          | Wait for **any** running background task to finish (like `wait -n`), then list the current task snapshot with its status, run time, output size, exit code, and log path. Finished tasks are listed once. Default timeout 3600s.                |
 | `bg_stop`                          | Stop a background task by ID: SIGTERM to its whole process group, then SIGKILL after a 5s grace period. A process the task left running in that group is stopped too, including one that ignores SIGTERM while the task's own shell dies on it. |
 
 ```text
@@ -102,7 +102,8 @@ they return only the task text.
 ### What `bg_wait` reports
 
 `bg_wait` waits, then answers with one line about the wait — what finished, or that it timed out —
-followed by a table of **every background task this session knows about**, running ones first:
+followed by a table of the **current background-task snapshot**, running ones first. Finished tasks in
+that snapshot are consumed: each appears in one `bg_wait` result and is absent from subsequent results:
 
 ```text
 bg-1a2b3c4d  completed (exit 0)  34.2s  318 lines  21402 chars  ~/.pi/agent/bg-tasks/bg-1a2b3c4d.log
@@ -122,12 +123,13 @@ bg-7f3k2m1q  running (pid 4300)  1m12s  42 lines   3096 chars   ~/.pi/agent/bg-t
 
 Commands that finished in the foreground are deliberately not in this table: their output already
 reached the model and their log is gone. Every running task gets a row until there are 100 of them, and the
-newest 30 finished tasks get one. Both caps keep the **newest** tasks and print them oldest first, so when a cap
-bites the tasks left without a row are the oldest of their kind; when anything is left out, the sentence under
-the table says how many of each kind were. `details.tasks` and `structuredContent.tasks` always carry all of
-them, with
+newest 30 finished tasks in the snapshot get one. Both caps keep the **newest** tasks and print them oldest
+first, so when a cap bites the tasks left without a row are the oldest of their kind; when anything is left out,
+the sentence under the table says how many of each kind were. `details.tasks` and `structuredContent.tasks`
+always carry every task in the snapshot, with
 `id`, `status`, `pid`, `exit_code`, `signal`, `command`, `runtime_seconds`, `log_path`,
-`log_exists`, `bytes`, `chars`, and `lines`.
+`log_exists`, `bytes`, `chars`, and `lines`. Finishing a wait consumes all finished tasks in that snapshot,
+including any omitted by the display cap; they are not replayed by a later call.
 
 A wait also notices tasks that were backgrounded _while it was running_, so nothing started by a
 concurrent `bash` call goes unnoticed.
@@ -135,8 +137,8 @@ concurrent `bash` call goes unnoticed.
 ### Reading and stopping jobs
 
 - Read the log file with the `Read` tool; it is a plain file that keeps growing while the job runs.
-- `bg_wait` returns as soon as one job finishes, and lists every task either way — including when it
-  times out or the wait itself is aborted.
+- `bg_wait` returns as soon as one job finishes, and lists the current snapshot either way — including when
+  it times out or the wait itself is aborted. Finished tasks in that snapshot are consumed in all three cases.
 - `bg_stop` on an already-finished job reports its final status rather than pretending to stop it, and
   stops anything that job left running in its process group.
 - **What a stop reaches is the task's process group**: the shell plus every process it started. A
@@ -149,22 +151,25 @@ concurrent `bash` call goes unnoticed.
 - A task that was deliberately backgrounded is not killed when the run is aborted later. Aborting a
   run stops the command that call was waiting on, and nothing else.
 
-### Background jobs survive a reload
+### Running jobs survive a reload
 
-Job state (pid, log path, and owning process) is written next to the log, so `/reload`, `/new`,
+Running job state (pid, log path, and owning process) is written next to the log, so `/reload`, `/new`,
 `/resume`, and `/fork` re-adopt jobs that are still alive and `bg_stop` and `bg_wait` keep working
-afterwards.
+afterwards. Finished tasks are session-local history and are discarded at session boundaries instead of
+being carried into the new session.
 
 A task that finished but left processes running in its own process group keeps its sidecar too, for as
 long as that group exists: the group id is the dead shell's pid, and the sidecar is the only record of
 it. That is what lets the runtime taking the session over stop what the previous one started. Such a
-record is taken over as a finished task, never as a running one, and is dropped once the group is gone.
+record is taken over only as a hidden cleanup obligation, never as a new session's listed task, and is
+dropped once the group is gone.
 
-The in-memory task list follows the same rule. It keeps at most 200 tasks, dropping the oldest finished
-one when a session passes that — but never a running task, and never a task whose process group is still
-waiting to be stopped, because that entry is what `bg_stop` and a shutdown reach the group through. So the
-list can sit over 200 by as many entries as there are running tasks and groups left to stop, and each such
-entry becomes an ordinary finished task, droppable like any other, the moment its group is gone.
+The in-memory task list keeps at most 200 ordinary tasks, dropping the oldest finished one when a session
+passes that — but never a running task, and never a task whose process group is still waiting to be
+stopped, because that entry is what `bg_stop` and a shutdown reach the group through. At a session
+boundary, ordinary finished entries are removed; only hidden live-group records remain. So the list can
+sit over 200 by as many entries as there are running tasks and groups left to stop, and each such entry
+becomes an ordinary finished task, droppable like any other, the moment its group is gone.
 
 | Setting                    | Default              | Effect                                                                                                                                                                  |
 | -------------------------- | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

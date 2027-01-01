@@ -303,8 +303,8 @@ describe("other pi sessions sharing the agent dir", () => {
     // A runtime that disappears without a shutdown — a crash, a kill, a nested pi that exits nonzero —
     // stops nothing and claims nothing. What it leaves is a task that finished while its process group
     // kept running, and the record of that group is the only handle on it. This session re-reads the
-    // sidecars at its own session_start, and from then on the orphan is its responsibility: listed as
-    // the finished task it was, and stopped by its shutdown.
+    // sidecars at its own session_start, and from then on the orphan is its responsibility: the finished
+    // task stays hidden as old history, and its group is stopped by this session's shutdown.
     const foreign = await runForeignRuntime(`sleep ${VANISHED_MARKER} & echo started`);
     const spawned = foreign.spawned;
     if (!spawned) throw new Error(`the fixture did not report a task; stderr: ${foreign.stderr}`);
@@ -317,10 +317,11 @@ describe("other pi sessions sharing the agent dir", () => {
     await ext.emit({ type: "session_start", reason: "reload" });
 
     const wait = await ext.callTool("bg_wait", { timeout: 1 });
-    const inherited = (wait.structuredContent.tasks as any[]).find((task) => task.id === spawned.id);
-    expect(inherited, "the next session adopts the record, not a running task").toBeTruthy();
-    expect(inherited.status).not.toBe("running");
-    expect(inherited.adopted).toBe(true);
+    expect(
+      (wait.structuredContent.tasks as any[]).filter((task) => task.id === spawned.id),
+      "the next session does not list the previous session's finished task",
+    ).toHaveLength(0);
+    expect(wait.structuredContent.running).toEqual([]);
 
     await ext.emit({ type: "session_shutdown", reason: "quit" });
     await waitFor(() => pidsNamedFor(VANISHED_MARKER).length === 0, "this session's shutdown to stop the inherited group", 12_000);

@@ -1,6 +1,6 @@
 /**
  * What a background task is told about itself: the "(no output yet)" note when a command goes to the
- * background silent, and the table of every background task that each bg_wait answer carries.
+ * background silent, and the current task table that each bg_wait answer carries.
  *
  * Each test gets its own runtime (`vi.resetModules()` between loads), because the job registry is
  * module state and the listing is exactly that registry.
@@ -106,7 +106,7 @@ describe("background task results", () => {
 describe("bg_wait task listing", () => {
   const command = "sleep 0.7; printf 'one\\ntwo'";
 
-  it("reports status, run time, output size, exit code, and log path for every background task", async () => {
+  it("reports status, run time, output size, exit code, and log path for the task snapshot", async () => {
     const finished = await startBackground(command);
     const running = await startBackground("sleep 30");
     await waitFor(() => !isAlive(finished.pid), "the first command to finish");
@@ -144,15 +144,25 @@ describe("bg_wait task listing", () => {
     });
     expect(structured[1].runtime_seconds).toBeGreaterThanOrEqual(0.7);
 
-    // Run time of a finished task is its own lifetime, not how long the runtime has known about it.
+    // A finished task is a one-shot notification. The running task stays visible, but the finished
+    // task must not be listed again by the next call.
     const again = await runtime().callTool("bg_wait", { timeout: 1 });
-    const repeated = again.structuredContent.tasks.find((task: any) => task.id === finished.id);
-    expect(repeated.runtime_seconds).toBe(structured[1].runtime_seconds);
+    expect(again.structuredContent.tasks.map((task: any) => task.id)).toEqual([running.id]);
+    expect(text(again)).not.toContain(finished.id);
 
     expect(wait.details.tasks.map((task: any) => task.id)).toEqual([running.id, finished.id]);
     expect(wait.details.running).toEqual([running.id]);
 
     await runtime().callTool("bg_stop", { task_id: running.id, reason: "test cleanup" });
+  });
+
+  it("reports a finished task in only one of two concurrent waits", async () => {
+    const job = await startBackground("sleep 0.2");
+    const reports = await Promise.all([runtime().callTool("bg_wait", { timeout: 5 }), runtime().callTool("bg_wait", { timeout: 5 })]);
+
+    const announcements = reports.filter((report) => text(report).includes(job.id));
+    expect(announcements).toHaveLength(1);
+    expect(reports.flatMap((report) => report.structuredContent.tasks as any[]).filter((task) => task.id === job.id)).toHaveLength(1);
   });
 
   it("counts characters and lines the way pi counts them: a final line without a newline counts", async () => {
@@ -190,6 +200,41 @@ describe("bg_wait task listing", () => {
     expect(text(wait)).toContain("No background tasks are running.");
     expect(text(wait)).toContain(job.id);
     expect(wait.details.running).toEqual([]);
+
+    const again = await runtime().callTool("bg_wait", { timeout: 0 });
+    expect(again.structuredContent.tasks).toEqual([]);
+    expect(text(again)).not.toContain(job.id);
+  });
+
+  it("drops unlisted finished tasks at a session boundary but keeps running tasks", async () => {
+    const finished = await startBackground("true");
+    const running = await startBackground("sleep 30");
+    await waitFor(() => !isAlive(finished.pid), "the finished command to exit");
+    // Let the exit event land before the boundary, so this is finished history rather than a task
+    // that happens to be between exit and its event.
+    await sleep(200);
+
+    await runtime().emit({ type: "session_shutdown", reason: "new" });
+    await runtime().emit({ type: "session_start", reason: "new" });
+
+    const report = await runtime().callTool("bg_wait", { timeout: 0 });
+    expect(report.structuredContent.tasks.map((task: any) => task.id)).toEqual([running.id]);
+    expect(text(report)).not.toContain(finished.id);
+
+    await runtime().callTool("bg_stop", { task_id: running.id, reason: "test cleanup" });
+  });
+
+  it("drops an unlisted finished task at a session boundary when nothing is running", async () => {
+    const job = await startBackground("true");
+    await waitFor(() => !isAlive(job.pid), "the finished command to exit");
+    await sleep(200);
+
+    await runtime().emit({ type: "session_shutdown", reason: "new" });
+    await runtime().emit({ type: "session_start", reason: "new" });
+
+    const report = await runtime().callTool("bg_wait", { timeout: 0 });
+    expect(report.structuredContent.tasks).toEqual([]);
+    expect(text(report)).not.toContain(job.id);
   });
 
   it("does not list a command that finished in the foreground", async () => {

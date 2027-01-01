@@ -5,8 +5,9 @@
  * that group is the group id — the dead shell's pid. The sidecar is the only place that id is written
  * down, so keeping it for a task whose group is still alive is what lets a replacement runtime honour
  * "a real shutdown stops what the jobs left running". These tests pin the edges of that decision: the
- * record survives, is taken over as a finished task and not a running one, is enough to stop the group by
- * ID, is dropped once the group is gone, and is not swept by a retention pass while the group lives. The
+ * record survives, is taken over as a hidden finished record rather than a running or newly listed task,
+ * is enough to stop the group by ID, is dropped once the group is gone, and is not swept by a retention
+ * pass while the group lives. The
  * other half is the cost: an ordinary task, whose group went empty with its shell, must still leave no
  * file behind.
  */
