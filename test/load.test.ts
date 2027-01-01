@@ -30,6 +30,7 @@ const EXPECTED = [
     events: ["agent_settled", "before_agent_start", "input", "session_shutdown", "session_start"],
   },
   { package: "pi-tts", tools: [], events: ["message_end", "session_shutdown"] },
+  { package: "pi-todo", tools: ["todo"], events: [] },
 ];
 
 const rootManifest = JSON.parse(readFileSync(resolve(repoRoot, "package.json"), "utf8"));

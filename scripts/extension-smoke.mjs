@@ -90,6 +90,26 @@ const SCENARIOS = {
     sessions: true,
   },
 
+  "pi-todo": {
+    prompt: "Plan and track one task.",
+    rules: [
+      { when: { transcriptIncludes: '"verb":"Retrieved"' }, respond: { text: "Todo read complete." } },
+      {
+        when: { transcriptIncludes: '"verb":"Updated"' },
+        respond: { toolCall: { name: "todo", arguments: { action: "read" } } },
+      },
+      {
+        respond: {
+          toolCall: {
+            name: "todo",
+            arguments: { action: "write", todos: [{ id: "1", content: "Smoke task" }] },
+          },
+        },
+      },
+    ],
+    sessions: true,
+  },
+
   "pi-compaction-notice": {
     prompt: "Do one unit of work, then stop.",
     // The scripted model answers the notice with a plain text turn, so the run settles soon after
@@ -127,6 +147,7 @@ if (!scenario) {
   process.exit(1);
 }
 
+const scenarioEnv = scenario.env ?? {};
 const packageDir = join(repoRoot, "packages", packageArg);
 const extension = join(packageDir, "src", "index.ts");
 const fakeModel = join(packageDir, "test", "fixtures", "fake-model.ts");
@@ -169,7 +190,7 @@ const scrubbed = withoutScrubbedEnv(process.env);
 const childEnv = {
   // Scrubbed first, so the shell this is typed into cannot configure the extension behind the scenario.
   ...scrubbed.env,
-  ...scenario.env,
+  ...scenarioEnv,
   PI_CODING_AGENT_DIR: agentDir,
   PI_OFFLINE: "1",
   PI_SKIP_VERSION_CHECK: "1",
@@ -209,7 +230,7 @@ console.log(
     .map((key) => (childEnv[key] === undefined ? `${key} unset` : `${key}=${childEnv[key]}`))
     .join(", ")}`,
 );
-const inherited = scrubbed.removed.filter((key) => !(key in scenario.env));
+const inherited = scrubbed.removed.filter((key) => !(key in scenarioEnv));
 if (inherited.length) console.log(`scrubbed from this shell: ${inherited.join(", ")}`);
 
 let buffer = "";

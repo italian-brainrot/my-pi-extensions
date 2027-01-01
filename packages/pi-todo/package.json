@@ -1,0 +1,27 @@
+{
+  "name": "pi-todo",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Read and replace a session-scoped todo list with concise task-tracking guidance",
+  "license": "MIT",
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "pi",
+    "todo"
+  ],
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "pi": {
+    "extensions": [
+      "./src/index.ts"
+    ]
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-coding-agent": "*",
+    "typebox": "*"
+  }
+}

@@ -121,8 +121,9 @@ read the pinned source again before relying on it.
   "unset" as "the key is missing", never as "the value is empty".
 
 - The first session of any pi process starts with `session_start` reason `startup` — including one
-  launched with `--resume <file>` or `--session`: `main.js` computes `isInitialRuntime =
-  sessionStartEvent === undefined` and `createAgentSession` defaults the event to `startup`. `new`,
+  launched with `--session <file>` or `--continue` (`--resume` opens the session picker): `main.js`
+  computes `isInitialRuntime = sessionStartEvent === undefined` and `createAgentSession` defaults the
+  event to `startup`. `new`,
   `resume` and `fork` are only emitted by a session replacement inside a live process, `reload` by
   `/reload`. Outgoing mirror: `AgentSessionRuntime.newSession` tears the replaced session down with
   `session_shutdown` reason `"new"`, never `quit`, so a handler that drops queued work on

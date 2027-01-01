@@ -19,6 +19,7 @@ test harness, shared tooling, and a single install for the whole set.
 | [`pi-system-prompt`](./packages/pi-system-prompt)         | Shows the full effective system prompt as a read-only, TUI-only entry, without adding it to the model conversation.                                                   | `/system-prompt`                                                                         |
 | [`pi-takeover`](./packages/pi-takeover)                   | Ends the running agent and starts a fresh one on a handoff prompt, so an implement/review loop can run unattended with one live session at a time.                    | `takeover`, `/takeover`, `/takeover-cancel`                                              |
 | [`pi-tts`](./packages/pi-tts)                             | Speaks intermediate and final assistant messages through the operating system's text-to-speech, with independent controls for each.                                   | none — it listens to assistant message events                                            |
+| [`pi-todo`](./packages/pi-todo)                           | Tracks a session-branch todo list with Vibe-style statuses and priorities, using concise prompt guidance.                                                             | `todo`                                                                                   |
 
 Read each package's README for parameters, environment variables, and behaviour details.
 

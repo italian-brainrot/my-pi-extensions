@@ -18,6 +18,7 @@
       "./packages/pi-subagent/src/index.ts",
       "./packages/pi-system-prompt/src/index.ts",
       "./packages/pi-takeover/src/index.ts",
+      "./packages/pi-todo/src/index.ts",
       "./packages/pi-tts/src/index.ts"
     ]
   },
